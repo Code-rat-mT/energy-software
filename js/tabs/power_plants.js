@@ -41,6 +41,42 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     "Shang'ombo": "Western", "Lundazi": "Eastern", "Chama": "Eastern"
   };
 
+  /* -------- Capacity Math & Number Parser -------- */
+  function parseCapacityValue(raw) {
+    if (raw == null) return null;
+    if (typeof raw === 'number') {
+      return isFinite(raw) ? raw : null;
+    }
+
+    var str = String(raw).trim();
+    if (!str) return null;
+
+    // Strip trailing units like "MW" or commas in numbers
+    str = str.replace(/mw$/i, '').replace(/,/g, '').trim();
+
+    // Standard plain number
+    if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(str)) {
+      var n = parseFloat(str);
+      return isFinite(n) ? n : null;
+    }
+
+    // Mathematical expressions like "2x135", "2 x 135", "2*135", "100 + 50"
+    var normalized = str.replace(/[xX×]/g, '*');
+    if (/^[\d\s.+\-*/()]+$/.test(normalized) && /\d/.test(normalized)) {
+      try {
+        var result = Function('"use strict"; return (' + normalized + ');')();
+        if (typeof result === 'number' && isFinite(result)) {
+          return result;
+        }
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // Non-numeric text (e.g., "TBD", "N/A") -> skip
+    return null;
+  }
+
   /* -------- Column detection -------- */
   function cleanKey(k) {
     return String(k == null ? '' : k).replace(/^\ufeff/, '').trim().toLowerCase();
@@ -139,12 +175,13 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     if (!rawRows.length) return null;
     var keys = Object.keys(rawRows[0]);
 
-    var nameCol = findColumn(keys, ["plant name", "plant", "name", "project", "site", "station", "title"]);
-    var capCol  = findColumn(keys, ["capacity (mw)", "capacity_mw", "capacity", "mw", "installed capacity"]);
+    var nameCol = findColumn(keys, ["plant name", "project name", "plant", "name", "project", "site", "station", "title"]);
+    var capCol  = findColumn(keys, ["installed capacity (mw)", "capacity (mw)", "capacity_mw", "capacity", "mw", "installed capacity"]);
     var typeCol = findColumn(keys, ["type", "technology", "tech", "fuel"]);
-    var ownCol  = findColumn(keys, ["owner", "developer", "company", "operator"]);
-    var provCol = findColumn(keys, ["province", "region", "district", "location"]);
-    var statCol = findColumn(keys, ["status", "state", "stage"]);
+    var ownCol  = findColumn(keys, ["project developer name", "owner", "developer", "company", "operator"]);
+    var provCol = findColumn(keys, ["province", "region", "location"]);
+    var distCol = findColumn(keys, ["district"]);
+    var statCol = findColumn(keys, ["project status", "status", "state", "stage"]);
 
     if (!nameCol || !capCol) {
       console.warn('[power_plants] Missing name/capacity columns. Keys found:', keys);
@@ -155,8 +192,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     rawRows.forEach(function (row) {
       var name = String(row[nameCol] != null ? row[nameCol] : "").trim();
       if (!name) return;
-      var capVal = parseFloat(row[capCol]);
-      if (isNaN(capVal)) return;
+
+      var capVal = parseCapacityValue(row[capCol]);
+      if (capVal === null) return;
 
       var type = normalizeType(typeCol && row[typeCol] ? row[typeCol] : "", name);
 
@@ -165,7 +203,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         province = inferProvinceFromName(name);
       }
 
-      var status = statCol && row[statCol] ? normalizeStatus(row[statCol]) : "Completed";
+      var district = distCol && row[distCol] ? String(row[distCol]).trim() : "";
+      var rawStatus = statCol && row[statCol] ? String(row[statCol]).trim() : "";
+      var status = rawStatus ? normalizeStatus(rawStatus) : "Completed";
 
       out.push({
         "Plant Name": name,
@@ -173,7 +213,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         "Type": type,
         "Capacity (MW)": capVal,
         "Province": province,
-        "Status": status
+        "District": district,
+        "Status": status,
+        "Raw Status": rawStatus
       });
     });
 
@@ -181,10 +223,90 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       console.warn('[power_plants] Parsed 0 plants. Sample row:', rawRows[0]);
       return null;
     }
-    console.log('[power_plants] Parsed ' + out.length + ' plants. Columns:', {
-      name: nameCol, capacity: capCol, type: typeCol, owner: ownCol, province: provCol, status: statCol
-    });
     return out;
+  }
+
+  /* -------- Parse pipeline Excel (Feasibility or Under Construction) -------- */
+  function parsePipelineSheet(rawInput, defaultStatus, defaultRawStatus) {
+    var rawRows = ensureObjectRows(rawInput);
+    if (!rawRows.length) return [];
+    var keys = Object.keys(rawRows[0]);
+
+    var nameCol = findColumn(keys, ["project name", "plant name", "name", "project", "title"]);
+    var distCol = findColumn(keys, ["district"]);
+    var provCol = findColumn(keys, ["province", "region"]);
+    var devCol  = findColumn(keys, ["project developer name", "developer", "owner", "company"]);
+    var capCol  = findColumn(keys, ["installed capacity (mw)", "capacity (mw)", "capacity", "mw"]);
+    var statCol = findColumn(keys, ["project status", "status", "stage"]);
+    var typeCol = findColumn(keys, ["type", "technology", "tech", "fuel"]);
+
+    if (!nameCol || !capCol) {
+      console.warn('[pipeline] Missing required columns. Keys:', keys);
+      return [];
+    }
+
+    var out = [];
+    rawRows.forEach(function (row) {
+      var name = String(row[nameCol] != null ? row[nameCol] : "").trim();
+      if (!name || /^total$/i.test(name)) return;
+
+      // Evaluates math like "2x135" -> 270; skips non-numeric cells
+      var capVal = parseCapacityValue(row[capCol]);
+      if (capVal === null) return;
+
+      var district = distCol && row[distCol] != null ? String(row[distCol]).trim() : "";
+      var province = provCol && row[provCol] != null ? String(row[provCol]).trim() : "";
+      if (!province || province.toLowerCase() === "nan") {
+        province = inferProvinceFromName(name);
+      }
+
+      var developer = devCol && row[devCol] != null ? String(row[devCol]).trim() : "—";
+      if (!developer || developer.toLowerCase() === "nan") developer = "—";
+
+      var rawStatus = statCol && row[statCol] != null ? String(row[statCol]).trim() : defaultRawStatus;
+      var type = normalizeType(typeCol && row[typeCol] ? row[typeCol] : "", name);
+
+      out.push({
+        "Plant Name": name,
+        "District": district,
+        "Province": province,
+        "Owner": developer,
+        "Type": type,
+        "Capacity (MW)": capVal,
+        "Raw Capacity": String(row[capCol]).trim(),
+        "Status": defaultStatus,
+        "Project Status": rawStatus || defaultRawStatus
+      });
+    });
+
+    return out;
+  }
+
+  function parseFeasibilityProjects(rawInput) {
+    var out = parsePipelineSheet(rawInput, "Planned", "Feasibility Study");
+    console.log('[feasibility] Parsed ' + out.length + ' feasibility projects.');
+    return out;
+  }
+
+  function parseUnderConstructionProjects(rawInput) {
+    var out = parsePipelineSheet(rawInput, "Under Construction", "Under Construction");
+    console.log('[under_construction] Parsed ' + out.length + ' under construction projects.');
+    return out;
+  }
+
+  /* -------- Helpers to get pipeline lists -------- */
+  function getUnderConstructionItems(plants, state) {
+    if (state && Array.isArray(state.underConstructionProjectsDf) && state.underConstructionProjectsDf.length > 0) {
+      return state.underConstructionProjectsDf.slice();
+    }
+    return (plants || []).filter(function (p) { return p["Status"] === "Under Construction"; });
+  }
+
+  function getFeasibilityItems(plants, state) {
+    if (state && Array.isArray(state.feasibilityProjectsDf) && state.feasibilityProjectsDf.length > 0) {
+      return state.feasibilityProjectsDf.slice();
+    }
+    return (plants || []).filter(function (p) { return p["Status"] === "Planned"; });
   }
 
   /* -------- Chart -------- */
@@ -225,52 +347,65 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   }
 
   /* -------- Pipeline lists -------- */
-  function renderPipelineLists(plants) {
-    var underConstruction = plants.filter(function (p) { return p["Status"] === "Under Construction"; });
-    var feasibility      = plants.filter(function (p) { return p["Status"] === "Planned"; });
+  function renderPipelineLists(plants, state) {
+    var underConstruction = getUnderConstructionItems(plants, state);
+    var feasibility       = getFeasibilityItems(plants, state);
 
     function buildList(items, emptyMsg) {
       if (!items.length) {
         return '<div style="padding:24px;color:#94a3b8;text-align:center;font-style:italic;font-size:12px;">' + emptyMsg + '</div>';
       }
       items.sort(function (a, b) { return (Number(b["Capacity (MW)"]) || 0) - (Number(a["Capacity (MW)"]) || 0); });
+
       var rows = items.map(function (p) {
         var tc = TECH_COLORS[p["Type"]] || ["#475569", "#f1f5f9"];
+        var locText = p["District"] && p["Province"] && p["Province"] !== "Not supplied"
+          ? p["District"] + ', ' + p["Province"]
+          : (p["Province"] || p["District"] || '—');
+        var statusText = p["Project Status"] || p["Raw Status"] || p["Status"] || '—';
+
         return '<tr style="border-top:1px solid #f1f5f9;">' +
           '<td style="padding:6px 8px;font-weight:500;font-size:11px;color:#0f172a;word-break:break-word;">' + p["Plant Name"] + '</td>' +
           '<td style="padding:6px 8px;font-size:10px;color:#64748b;word-break:break-word;">' + p["Owner"] + '</td>' +
           '<td style="padding:6px 8px;text-align:center;"><span style="padding:1px 5px;border-radius:3px;font-size:9px;background:' + tc[1] + ';color:' + tc[0] + ';font-weight:600;white-space:nowrap;">' + p["Type"] + '</span></td>' +
           '<td style="padding:6px 8px;text-align:right;font-size:11px;color:#0f172a;white-space:nowrap;">' + Number(p["Capacity (MW)"]).toFixed(1) + '</td>' +
-          '<td style="padding:6px 8px;font-size:10px;color:#64748b;">' + p["Province"] + '</td>' +
+          '<td style="padding:6px 8px;font-size:10px;color:#64748b;">' + locText + '</td>' +
+          '<td style="padding:6px 8px;font-size:10px;color:#475569;"><span style="padding:1px 5px;border-radius:3px;font-size:9px;background:#f1f5f9;color:#334155;font-weight:500;">' + statusText + '</span></td>' +
           '</tr>';
       }).join('');
+
       return '<table style="width:100%;border-collapse:collapse;">' +
         '<thead><tr>' +
-        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Plant</th>' +
-        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Owner</th>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Project</th>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Developer</th>' +
         '<th style="padding:6px 8px;text-align:center;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Tech</th>' +
         '<th style="padding:6px 8px;text-align:right;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">MW</th>' +
-        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Province</th>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Location</th>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Status</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table>';
     }
 
-    function buildColumn(title, subtitle, items, headerColor, emptyMsg) {
+    function buildColumn(title, subtitle, items, headerColor, emptyMsg, totalFooterLabel) {
       var total = items.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
       return '<div style="flex:1;min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.05);">' +
         '<div style="padding:10px 12px;border-bottom:1px solid #e2e8f0;background:' + headerColor + ';">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
             '<span style="font-weight:600;color:white;font-size:13px;">' + title + '</span>' +
-            '<span style="font-weight:600;color:white;font-size:11px;white-space:nowrap;">' + items.length + ' · ' + total.toFixed(1) + ' MW</span>' +
+            '<span style="font-weight:600;color:white;font-size:11px;white-space:nowrap;">' + items.length + ' projects · ' + total.toFixed(1) + ' MW</span>' +
           '</div>' +
           '<div style="font-size:10px;color:rgba(255,255,255,0.9);margin-top:2px;">' + subtitle + '</div>' +
         '</div>' +
         '<div style="max-height:380px;overflow-y:auto;">' + buildList(items, emptyMsg) + '</div>' +
+        '<div style="padding:8px 12px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:11px;font-weight:600;color:#0f172a;">' +
+          '<span>' + totalFooterLabel + '</span>' +
+          '<span>' + total.toFixed(1) + ' MW</span>' +
+        '</div>' +
       '</div>';
     }
 
     return '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;">' +
-      buildColumn('Under Construction', 'Active builds in the register', underConstruction, '#f59e0b', 'No plants under construction') +
-      buildColumn('Feasibility Studies', 'Planned projects under study', feasibility, '#64748b', 'No feasibility studies recorded') +
+      buildColumn('Under Construction', 'Active builds (pipeline_projects_underconstruction.xlsx)', underConstruction, '#f59e0b', 'No plants under construction', 'Total Under Construction Capacity') +
+      buildColumn('Feasibility Studies', 'Pipeline projects under study (pipeline_projects_fsbly.xlsx)', feasibility, '#64748b', 'No feasibility studies recorded', 'Total Potential Capacity') +
     '</div>';
   }
 
@@ -290,13 +425,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       'white-space:nowrap;margin-right:12px;">🗺️ Map + Details</button>';
   }
 
-  function kpiCard(title, value, subtitle, valueColor, borderTop) {
-    return '<div style="background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid ' + (borderTop || '#0066cc') + ';">' +
-      '<div style="color:#64748b;font-size:11px;">' + title + '</div>' +
-      '<div style="margin:2px 0;color:' + (valueColor || '#0f172a') + ';font-size:19px;font-weight:600;">' + value + '</div>' +
-      '<div style="color:#64748b;font-size:10px;">' + subtitle + '</div></div>';
-  }
-
   function totalCapacityKpiCard(completedCap, completedCount, completedProvCount, showingPipeline) {
     var hint = showingPipeline ? 'Click to view chart ←' : 'Chart displayed';
     var borderColor = '#0066cc';
@@ -308,9 +436,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     '</div>';
   }
 
-  function pipelineKpiCard(plants, showingPipeline) {
-    var uc = plants.filter(function (p) { return p["Status"] === "Under Construction"; });
-    var fs = plants.filter(function (p) { return p["Status"] === "Planned"; });
+  function pipelineKpiCard(plants, state, showingPipeline) {
+    var uc = getUnderConstructionItems(plants, state);
+    var fs = getFeasibilityItems(plants, state);
     var ucCap = uc.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
     var fsCap = fs.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
     var totalCap = ucCap + fsCap;
@@ -319,14 +447,90 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     return '<div id="pipeline-kpi-card" style="background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid ' + borderColor + ';cursor:pointer;">' +
       '<div style="color:#64748b;font-size:11px;">Pipeline Projects</div>' +
       '<div style="margin:2px 0;color:#f59e0b;font-size:19px;font-weight:600;">' + totalCap.toFixed(1) + ' MW</div>' +
-      '<div style="color:#64748b;font-size:10px;">' + uc.length + ' under construction · ' + fs.length + ' feasibility studies</div>' +
+      '<div style="color:#64748b;font-size:10px;">' + uc.length + ' under construction (' + ucCap.toFixed(1) + ' MW) · ' + fs.length + ' feasibility (' + fsCap.toFixed(1) + ' MW)</div>' +
       '<div style="color:#0066cc;font-size:10px;margin-top:3px;font-weight:600;">' + hint + '</div>' +
     '</div>';
   }
 
-  /* -------- Auto-load -------- */
+  /* -------- Auto-load Under Construction Excel -------- */
+  function autoLoadUnderConstruction(state) {
+    if (state._underConstructionAutoloadAttempted) return;
+    state._underConstructionAutoloadAttempted = true;
+
+    if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.underConstructionRows && window.ZAMBIA_AUTOLOAD.underConstructionRows.length > 0) {
+      state.underConstructionProjectsDf = parseUnderConstructionProjects(window.ZAMBIA_AUTOLOAD.underConstructionRows);
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+      return;
+    }
+
+    if (typeof XLSX === 'undefined') {
+      console.warn('[under_construction] SheetJS (XLSX) not loaded');
+      return;
+    }
+
+    fetch('data/pipeline_projects_underconstruction.xlsx', { cache: 'no-cache' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      })
+      .then(function (payload) {
+        var wb = XLSX.read(new Uint8Array(payload), { type: 'array' });
+        var ws = wb.Sheets[wb.SheetNames[0]];
+        var table = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+        var rows = tableToObjects(table);
+        var parsed = parseUnderConstructionProjects(rows);
+        if (parsed && parsed.length > 0) {
+          state.underConstructionProjectsDf = parsed;
+          window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+        }
+      })
+      .catch(function (err) {
+        console.warn('[under_construction] Could not auto-load data/pipeline_projects_underconstruction.xlsx:', err.message);
+      });
+  }
+
+  /* -------- Auto-load Feasibility Excel -------- */
+  function autoLoadFeasibility(state) {
+    if (state._feasibilityAutoloadAttempted) return;
+    state._feasibilityAutoloadAttempted = true;
+
+    if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.feasibilityRows && window.ZAMBIA_AUTOLOAD.feasibilityRows.length > 0) {
+      state.feasibilityProjectsDf = parseFeasibilityProjects(window.ZAMBIA_AUTOLOAD.feasibilityRows);
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+      return;
+    }
+
+    if (typeof XLSX === 'undefined') {
+      console.warn('[feasibility] SheetJS (XLSX) not loaded');
+      return;
+    }
+
+    fetch('data/pipeline_projects_fsbly.xlsx', { cache: 'no-cache' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      })
+      .then(function (payload) {
+        var wb = XLSX.read(new Uint8Array(payload), { type: 'array' });
+        var ws = wb.Sheets[wb.SheetNames[0]];
+        var table = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+        var rows = tableToObjects(table);
+        var parsed = parseFeasibilityProjects(rows);
+        if (parsed && parsed.length > 0) {
+          state.feasibilityProjectsDf = parsed;
+          window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+        }
+      })
+      .catch(function (err) {
+        console.warn('[feasibility] Could not auto-load data/pipeline_projects_fsbly.xlsx:', err.message);
+      });
+  }
+
+  /* -------- Auto-load Register -------- */
   function autoLoadRegister(container, state) {
     state._powerPlantsAutoloadAttempted = true;
+    autoLoadUnderConstruction(state);
+    autoLoadFeasibility(state);
 
     function applyParsed(parsed, source) {
       state.powerPlantsDf = parsed;
@@ -428,6 +632,13 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   /* -------- Loaded state (chart or pipeline lists) -------- */
   function renderLoadedState(container, state) {
+    if (!state._underConstructionAutoloadAttempted) {
+      autoLoadUnderConstruction(state);
+    }
+    if (!state._feasibilityAutoloadAttempted) {
+      autoLoadFeasibility(state);
+    }
+
     var plants = state.powerPlantsDf || [];
     var completed = plants.filter(function (p) { return p["Status"] === "Completed"; });
     var completedCap = completed.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
@@ -440,10 +651,10 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     if (showingPipeline) {
       contentSection =
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-          '<div style="font-size:12px;color:#64748b;">Pipeline projects from the register</div>' +
+          '<div style="font-size:12px;color:#64748b;">Pipeline projects under construction &amp; feasibility studies</div>' +
           '<button id="back-to-chart-btn" style="background:#fff;color:#0066cc;font-weight:600;font-size:11px;padding:6px 12px;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;">← Back to Chart</button>' +
         '</div>' +
-        '<div style="margin-bottom:10px;">' + renderPipelineLists(plants) + '</div>';
+        '<div style="margin-bottom:10px;">' + renderPipelineLists(plants, state) + '</div>';
     } else {
       contentSection =
         '<div style="background:#fff;border-radius:8px;padding:6px;margin-bottom:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
@@ -462,7 +673,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         '<div id="upload-status" style="font-size:11px;margin-bottom:8px;text-align:right;min-height:14px;"></div>' +
         '<div style="display:flex;gap:10px;margin-bottom:10px;">' +
           totalCapacityKpiCard(completedCap, completed.length, completedProvCount, showingPipeline) +
-          pipelineKpiCard(plants, showingPipeline) +
+          pipelineKpiCard(plants, state, showingPipeline) +
         '</div>' +
         contentSection +
       '</div>';
@@ -547,48 +758,64 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           var wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
           var ws = wb.Sheets[wb.SheetNames[0]];
           var table = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
-          processUpload(tableToObjects(table), file.name, state);
-        } catch (err) { if (statusEl) statusEl.innerHTML = '<span style="color:#dc2626;font-weight:600;">❌ Error: ' + err.message + '</span>'; }
+          var rows = tableToObjects(table);
+          processUpload(rows, file.name, state);
+        } catch (err) {
+          if (statusEl) statusEl.innerHTML = '<span style="color:#dc2626;font-weight:600;">❌ Error: ' + err.message + '</span>';
+        }
       };
       reader.readAsArrayBuffer(file);
     }
   }
 
-  function processUpload(rows, filename, state) {
+  function processUpload(rows, fileName, state) {
+    var statusEl = document.getElementById('upload-status');
+
+    if (/under.?construction/i.test(fileName)) {
+      var ucParsed = parseUnderConstructionProjects(rows);
+      if (!ucParsed.length) {
+        if (statusEl) statusEl.innerHTML = '<span style="color:#dc2626;font-weight:600;">❌ No valid under-construction projects found in ' + fileName + '</span>';
+        return;
+      }
+      state.underConstructionProjectsDf = ucParsed;
+      state._powerPlantsShowPipeline = true;
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+      var ucStatusEl = document.getElementById('upload-status');
+      if (ucStatusEl) ucStatusEl.innerHTML = '<span style="color:#065f46;font-weight:600;">✅ Loaded ' + ucParsed.length + ' under-construction projects from ' + fileName + '</span>';
+      return;
+    }
+
+    if (/fsbly|feasib/i.test(fileName)) {
+      var fsParsed = parseFeasibilityProjects(rows);
+      if (!fsParsed.length) {
+        if (statusEl) statusEl.innerHTML = '<span style="color:#dc2626;font-weight:600;">❌ No valid feasibility projects found in ' + fileName + '</span>';
+        return;
+      }
+      state.feasibilityProjectsDf = fsParsed;
+      state._powerPlantsShowPipeline = true;
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+      var newStatusEl = document.getElementById('upload-status');
+      if (newStatusEl) newStatusEl.innerHTML = '<span style="color:#065f46;font-weight:600;">✅ Loaded ' + fsParsed.length + ' feasibility projects from ' + fileName + '</span>';
+      return;
+    }
+
     var parsed = parsePowerPlants(rows);
     if (!parsed) {
-      var statusEl = document.getElementById('upload-status');
-      if (statusEl) statusEl.innerHTML = '<span style="color:#dc2626;font-weight:600;">❌ Invalid file. Need at least: name + capacity columns.</span>';
+      if (statusEl) statusEl.innerHTML = '<span style="color:#dc2626;font-weight:600;">❌ Could not parse ' + fileName + '</span>';
       return;
     }
     state.powerPlantsDf = parsed;
-    state._powerPlantsAutoloadAttempted = true;
-    state._powerPlantsLoadError = null;
-    state._powerPlantsShowPipeline = false; // reset view on new upload
-    window.ZambiaApp.State.version++;
     window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
-    setTimeout(function () {
-      var s = document.getElementById('upload-status');
-      if (s) s.innerHTML = '<span style="color:#16a34a;font-weight:600;">✅ Loaded ' + parsed.length + ' plants from ' + (filename || 'file') + '</span>';
-    }, 0);
+    var updatedStatus = document.getElementById('upload-status');
+    if (updatedStatus) updatedStatus.innerHTML = '<span style="color:#065f46;font-weight:600;">✅ Loaded ' + parsed.length + ' plants from ' + fileName + '</span>';
   }
 
-  /* -------- Main render -------- */
   window.ZambiaApp.Tabs.power_plants = {
     render: function (container, state) {
-      if ((!state.powerPlantsDf || !state.powerPlantsDf.length) &&
-          window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.powerPlantsRows &&
-          window.ZAMBIA_AUTOLOAD.powerPlantsRows.length > 0 &&
-          !state._powerPlantsAutoloadAttempted) {
-        var parsed = parsePowerPlants(window.ZAMBIA_AUTOLOAD.powerPlantsRows);
-        if (parsed && parsed.length > 0) state.powerPlantsDf = parsed;
-        state._powerPlantsAutoloadAttempted = true;
-      }
-
-      if (!state.powerPlantsDf || state.powerPlantsDf.length === 0) {
-        renderEmptyState(container, state);
-      } else {
+      if (state.powerPlantsDf && state.powerPlantsDf.length > 0) {
         renderLoadedState(container, state);
+      } else {
+        renderEmptyState(container, state);
       }
     }
   };
