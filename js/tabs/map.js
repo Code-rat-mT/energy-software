@@ -18,8 +18,8 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   function getTargets() {
     var cfg = window.ZAMBIA_CONFIG || {};
     return {
-      connections: cfg.TARGET_CONNECTIONS || 5000,
-      mw: cfg.TARGET_MW || 1000
+      connections: cfg.TARGET_CONNECTIONS || 120000,
+      mw: cfg.TARGET_MW || 10000
     };
   }
 

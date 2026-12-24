@@ -25,16 +25,16 @@ window.ZambiaApp.routes = {
    Replace with real numbers from data_loader.py when you paste it.
 */
 window.ZambiaApp.SAMPLE_DF = [
-  { province: 'Central',        connections: 2100, target_connections: 5000, achieved_mw: 320, target_mw: 1000 },
-  { province: 'Copperbelt',     connections: 3800, target_connections: 5000, achieved_mw: 680, target_mw: 1000 },
-  { province: 'Eastern',        connections: 1450, target_connections: 5000, achieved_mw: 180, target_mw: 1000 },
-  { province: 'Luapula',        connections: 1200, target_connections: 5000, achieved_mw: 120, target_mw: 1000 },
-  { province: 'Lusaka',         connections: 4400, target_connections: 5000, achieved_mw: 800, target_mw: 1000 },
-  { province: 'Muchinga',       connections:  950, target_connections: 5000, achieved_mw: 100, target_mw: 1000 },
-  { province: 'Northern',       connections: 1100, target_connections: 5000, achieved_mw: 160, target_mw: 1000 },
-  { province: 'North-Western',  connections:  900, target_connections: 5000, achieved_mw: 110, target_mw: 1000 },
-  { province: 'Southern',       connections: 2950, target_connections: 5000, achieved_mw: 520, target_mw: 1000 },
-  { province: 'Western',        connections:  750, target_connections: 5000, achieved_mw:  90, target_mw: 1000 },
+  { province: 'Central',        connections: 2100, target_connections: 12000, achieved_mw: 320, target_mw: 1000 },
+  { province: 'Copperbelt',     connections: 3800, target_connections: 12000, achieved_mw: 680, target_mw: 1000 },
+  { province: 'Eastern',        connections: 1450, target_connections: 12000, achieved_mw: 180, target_mw: 1000 },
+  { province: 'Luapula',        connections: 1200, target_connections: 12000, achieved_mw: 120, target_mw: 1000 },
+  { province: 'Lusaka',         connections: 4400, target_connections: 12000, achieved_mw: 800, target_mw: 1000 },
+  { province: 'Muchinga',       connections:  950, target_connections: 12000, achieved_mw: 100, target_mw: 1000 },
+  { province: 'Northern',       connections: 1100, target_connections: 12000, achieved_mw: 160, target_mw: 1000 },
+  { province: 'North-Western',  connections:  900, target_connections: 12000, achieved_mw: 110, target_mw: 1000 },
+  { province: 'Southern',       connections: 2950, target_connections: 12000, achieved_mw: 520, target_mw: 1000 },
+  { province: 'Western',        connections:  750, target_connections: 12000, achieved_mw:  90, target_mw: 1000 },
 ];
 
 /* ---------- Derived-column computation ---------- */
