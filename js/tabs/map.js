@@ -59,11 +59,24 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     return geojson;
   }
 
+  /* ==== Fetch with a 15s timeout so a hung request surfaces as an error ==== */
+  function fetchWithTimeout(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (!done) { done = true; reject(new Error('Request timed out after ' + timeoutMs + 'ms')); }
+      }, timeoutMs || 15000);
+      fetch(url, { cache: 'no-cache' })
+        .then(function (r) { if (done) return; done = true; clearTimeout(timer); resolve(r); })
+        .catch(function (e) { if (done) return; done = true; clearTimeout(timer); reject(e); });
+    });
+  }
+
   /* ==== Generic sheet loading ==== */
   function loadSheetRows(url, isCsv, onRows, onError) {
     if (isCsv) {
       if (typeof Papa === 'undefined') return onError('PapaParse missing');
-      fetch(url, { cache: 'no-cache' })
+      fetchWithTimeout(url)
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
         .then(function (txt) {
           var data = Papa.parse(txt, { header: false, skipEmptyLines: true }).data;
@@ -72,7 +85,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         .catch(function (e) { onError(e.message); });
     } else {
       if (typeof XLSX === 'undefined') return onError('SheetJS missing');
-      fetch(url, { cache: 'no-cache' })
+      fetchWithTimeout(url)
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
         .then(function (ab) {
           var wb = XLSX.read(new Uint8Array(ab), { type: 'array' });
@@ -126,6 +139,127 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     return out;
   }
 
+  /* ==== Minimal register parser (mirrors power_plants logic) ==== */
+  function parseCapValue(raw) {
+    if (raw == null) return null;
+    if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+    var str = String(raw).trim().replace(/mw$/i, '').replace(/,/g, '').trim();
+    if (!str) return null;
+    if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(str)) {
+      var n = parseFloat(str);
+      return isFinite(n) ? n : null;
+    }
+    var normalized = str.replace(/[xX×]/g, '*');
+    if (/^[\d\s.+\-*/()]+$/.test(normalized) && /\d/.test(normalized)) {
+      try {
+        var r = Function('"use strict"; return (' + normalized + ')')();
+        if (typeof r === 'number' && isFinite(r)) return r;
+      } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  function normalizeStatus(raw) {
+    var s = String(raw || '').toLowerCase();
+    if (/under|construct|building/.test(s)) return 'Under Construction';
+    if (/plan|propos|future|feasib/.test(s)) return 'Planned';
+    return 'Completed';
+  }
+
+  function parsePlantsMinimal(table) {
+    if (!table || !table.length) return null;
+    var hi = -1;
+    for (var i = 0; i < Math.min(table.length, 10); i++) {
+      var row = table[i] || [];
+      var hasName = false, hasCap = false;
+      for (var j = 0; j < row.length; j++) {
+        var cell = String(row[j] == null ? '' : row[j]).toLowerCase();
+        if (/name|plant|project|site|station/.test(cell)) hasName = true;
+        if (/capacity|mw|cap/.test(cell)) hasCap = true;
+      }
+      if (hasName && hasCap) { hi = i; break; }
+    }
+    if (hi < 0) return null;
+
+    var headers = (table[hi] || []).map(function (h) {
+      return String(h == null ? '' : h).trim();
+    });
+    var keys = headers.filter(function (h) { return h; });
+    var capKey = null, statusKey = null, nameKey = null, provKey = null;
+    keys.forEach(function (k) {
+      var lk = k.toLowerCase();
+      if (!capKey    && /capacity|mw/.test(lk))              capKey = k;
+      if (!statusKey && /status|state|stage/.test(lk))       statusKey = k;
+      if (!nameKey   && /name|plant|project|site|station/.test(lk)) nameKey = k;
+      if (!provKey   && /province|region/.test(lk))          provKey = k;
+    });
+    if (!capKey) return null;
+
+    var capIdx    = headers.indexOf(capKey);
+    var statusIdx = statusKey ? headers.indexOf(statusKey) : -1;
+    var nameIdx   = nameKey   ? headers.indexOf(nameKey)   : -1;
+    var provIdx   = provKey   ? headers.indexOf(provKey)   : -1;
+
+    var out = [];
+    for (var i2 = hi + 1; i2 < table.length; i2++) {
+      var r = table[i2];
+      if (!r || !r.length) continue;
+      var capVal = parseCapValue(capIdx >= 0 ? r[capIdx] : null);
+      if (capVal === null) continue;
+      out.push({
+        'Plant Name':      nameIdx   >= 0 && r[nameIdx]   != null ? String(r[nameIdx]).trim()   : '',
+        'Capacity (MW)':   capVal,
+        'Status':          statusIdx >= 0 && r[statusIdx] != null ? normalizeStatus(r[statusIdx]) : 'Completed',
+        'Province':        provIdx   >= 0 && r[provIdx]   != null ? String(r[provIdx]).trim()   : ''
+      });
+    }
+    return out.length ? out : null;
+  }
+
+  /* Kick off register load from the map tab itself. Sets _powerPlantsAutoloadAttempted
+     only on success; on failure, leaves it unset so the /projects tab can still retry. */
+  function autoLoadRegisterFromMap(state) {
+    function succeed(parsed, src) {
+      state.powerPlantsDf = parsed;
+      state._powerPlantsLoadError = null;
+      state._powerPlantsAutoloadAttempted = true;
+      console.log('[map] Register loaded (' + parsed.length + ' plants) from ' + src);
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+    }
+    function fail(msg) {
+      state._powerPlantsLoadError = msg;
+      console.warn('[map] Register: ' + msg);
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+    }
+
+    if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.powerPlantsRows && window.ZAMBIA_AUTOLOAD.powerPlantsRows.length > 0) {
+      var parsed0 = parsePlantsMinimal(window.ZAMBIA_AUTOLOAD.powerPlantsRows);
+      if (parsed0 && parsed0.length) return succeed(parsed0, 'ZAMBIA_AUTOLOAD.powerPlantsRows');
+    }
+
+    var candidates = [
+      { url: 'data/ministry_electricity_generation_register.xlsx', isCsv: false },
+      { url: 'data/ministry_electricity_generation_register.csv',  isCsv: true }
+    ];
+    var idx = 0;
+    (function next() {
+      if (idx >= candidates.length) {
+        return fail(location.protocol === 'file:'
+          ? 'Auto-load is blocked on file://. Open via http://localhost:8000.'
+          : 'Could not load ministry register (file not found or unreadable).');
+      }
+      var c = candidates[idx++];
+      loadSheetRows(c.url, c.isCsv, function (table) {
+        var parsed = parsePlantsMinimal(table);
+        if (parsed && parsed.length) succeed(parsed, c.url);
+        else { console.warn('[map] ' + c.url + ' → 0 plants, trying next'); next(); }
+      }, function (err) {
+        console.warn('[map] fetch failed ' + c.url + ': ' + err);
+        next();
+      });
+    })();
+  }
+
   /* ==== Yearly parser:  Year | ZESCO | REA | <any other institution> ==== */
   function parseYearly(table) {
     var hi = findHeaderRow(table, ['year']);
@@ -155,7 +289,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       out.push(row);
     });
     if (!out.length) return null;
-    // Newest year first
     out.sort(function (a, b) { return b.year - a.year; });
     return out;
   }
@@ -190,7 +323,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       customdata: df.map(function (r) { return [r.connections, r.achieved_mw]; }),
       hovertemplate:
         '%{x} Province<br>' +
-        'Connections: %{customdata[0]:,} / ' + targets.connections.toLocaleString() + '<br>' +
+        'Connections: %{customdata[0]:,} / ' + targets.connections.toLocaleString() + '/yr<br>' +
         'Power: %{customdata[1]:,.1f} / ' + targets.mw.toLocaleString() + ' MW<br>' +
         'Progress: %{y:.1f}%<extra></extra>'
     }];
@@ -220,7 +353,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       }),
       hovertemplate:
         '<b>%{hovertext} Province</b><br><br>' +
-        '<b>Target Connections:</b> %{customdata[0]:,}<br>' +
+        '<b>Target Connections:</b> %{customdata[0]:,}/yr<br>' +
         '<b>Achieved Connections:</b> %{customdata[1]:,}<br>' +
         '<b>Target Power:</b> %{customdata[2]:,} MW<br>' +
         '<b>Achieved Power:</b> %{customdata[3]:,.1f} MW<br>' +
@@ -244,23 +377,18 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   }
 
   function buildYearlyTable(yearly) {
-    // Newest year first (defensive sort — parseYearly already sorts, but
-    // state.yearly may have been set some other way)
     yearly = yearly.slice().sort(function (a, b) { return b.year - a.year; });
 
     var instKeys = getInstitutionKeys(yearly);
     var cellBase = 'padding:8px 12px;border-bottom:1px solid #f1f5f9;';
     var thBase   = 'padding:8px 12px;font-size:11px;font-weight:600;border-bottom:2px solid #e2e8f0;background:#f8fafc;color:#64748b;';
 
-    /* header */
-    var headerCells =
-      '<th style="' + thBase + 'text-align:left;">Year</th>';
+    var headerCells = '<th style="' + thBase + 'text-align:left;">Year</th>';
     instKeys.forEach(function (k) {
       headerCells += '<th style="' + thBase + 'text-align:right;">' + k + '</th>';
     });
     headerCells += '<th style="' + thBase + 'text-align:right;color:#0f172a;">Total</th>';
 
-    /* body */
     var bodyRows = '';
     var colTotals = {};
     instKeys.forEach(function (k) { colTotals[k] = 0; });
@@ -268,8 +396,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     yearly.forEach(function (r) {
       var rowTotal = 0;
-      var cells =
-        '<td style="' + cellBase + 'font-size:12px;font-weight:600;color:#0f172a;">' + r.year + '</td>';
+      var cells = '<td style="' + cellBase + 'font-size:12px;font-weight:600;color:#0f172a;">' + r.year + '</td>';
       instKeys.forEach(function (k) {
         var v = Number(r[k]) || 0;
         colTotals[k] += v;
@@ -281,7 +408,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       bodyRows += '<tr>' + cells + '</tr>';
     });
 
-    /* totals footer */
     var footCell = 'padding:8px 12px;font-size:12px;font-weight:600;color:#0f172a;background:#f8fafc;border-top:2px solid #e2e8f0;';
     var footCells = '<td style="' + footCell + 'text-align:left;">Total</td>';
     instKeys.forEach(function (k) {
@@ -367,7 +493,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   function loadGeoJSONIfNeeded(drawAll) {
     if (window.ZAMBIA_GEOJSON) { drawAll(orientGeoJSON(window.ZAMBIA_GEOJSON)); return; }
-    fetch('data/zambia.geojson')
+    fetchWithTimeout('data/zambia.geojson')
       .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
       .then(function (gj) { window.ZAMBIA_GEOJSON = orientGeoJSON(gj); drawAll(window.ZAMBIA_GEOJSON); })
       .catch(function () {
@@ -383,7 +509,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
   }
 
-  /* Color-bar ticks follow PROVINCIAL_BENCHMARK (60,000 by default) */
   function buildColoraxis() {
     var bench = (window.ZambiaApp && window.ZambiaApp.PROVINCIAL_BENCHMARK) || 60000;
     function k(p) { return Math.round(bench * p / 1000) + 'k'; }
@@ -431,10 +556,11 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
       /* ---- Kick off auto-loads on first visit ---- */
 
-      // Ministry register (top MW bar)
-      if (!state.powerPlantsDf && !state._powerPlantsAutoloadAttempted) {
-        var pp = window.ZambiaApp.Tabs.power_plants;
-        if (pp && typeof pp.ensureLoaded === 'function') pp.ensureLoaded(state);
+      // Ministry register — handled directly here so the map tab doesn't depend
+      // on /projects having been visited (or on power_plants having ensureLoaded).
+      if (!state.powerPlantsDf && !state._mapRegisterAttempted) {
+        state._mapRegisterAttempted = true;
+        autoLoadRegisterFromMap(state);
       }
 
       // connections_made.xlsx → state.yearly
@@ -523,7 +649,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           margin: { r: 10, t: 40, l: 10, b: 10 },
           title: {
             text: 'Zambia Provincial Electrification Map (Target: ' +
-              targets.connections.toLocaleString() + ' Connections | ' +
+              targets.connections.toLocaleString() + ' Connections/yr | ' +
               targets.mw.toLocaleString() + ' MW)',
             x: 0.5
           },
