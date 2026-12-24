@@ -1,7 +1,4 @@
-/* =========================================================
-   Zambia Electrification Monitoring System — App Shell
-   No Python, no server. Everything runs in the browser.
-   ========================================================= */
+
 
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs  = window.ZambiaApp.Tabs  || {};
@@ -59,10 +56,7 @@ window.ZambiaApp.enrichRow = function (row) {
   };
 };
 
-/* ---------- Validate + prepare a raw array ----------
-   Mirrors data_loader.validate_and_prepare() conceptually.
-   When you paste data_loader.py I'll match its exact rules.
-*/
+
 window.ZambiaApp.prepareData = function (rawRows) {
   if (!Array.isArray(rawRows) || rawRows.length === 0) return null;
 

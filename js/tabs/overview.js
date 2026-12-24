@@ -320,16 +320,11 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
     });
 
-    var statusMsg = "✅ Loaded " + sites.length + " sites from " + filename +
-      " (" + duplicatesRemoved + " duplicates removed).";
+    var statusMsg = "Load Successful";
     return { sites: sites, msg: statusMsg };
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // parse_uploaded_spreadsheet
-  // Mirrors the Python signature: `contents` is a Data-URL string
-  // ("data:...;base64,...."). Returns { sites, msg }.
-  // ═══════════════════════════════════════════════════════════════════════
+  
   function parseUploadedSpreadsheet(contents, filename) {
     var commaIdx = contents.indexOf(",");
     var contentString = commaIdx >= 0 ? contents.slice(commaIdx + 1) : contents;
@@ -350,12 +345,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     return parseDataframeToSites(rows, filename);
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // load_default_coordinates
-  // Async in the browser (returns Promise<{ sites, msg }>).
-  // Tries each DEFAULT_COORD_FILES in order and returns the first that
-  // yields at least one site.
-  // ═══════════════════════════════════════════════════════════════════════
   function loadDefaultCoordinates() {
     return new Promise(function (resolve) {
       var idx = 0;
@@ -399,14 +388,12 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     });
   }
 
-  // Initial state populated asynchronously at module load.
-  // (Equivalent of Python's module-level load_default_coordinates().)
   var INITIAL_COORDINATE_SITES = [];
   var INITIAL_COORD_STATUS = "";
 
   if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.coordinatesRows &&
       window.ZAMBIA_AUTOLOAD.coordinatesRows.length > 0) {
-    // Synchronously available — use immediately.
+   
     var _parsedSync = parseDataframeToSites(
       window.ZAMBIA_AUTOLOAD.coordinatesRows,
       "power_plants_coordinates.xlsx"
@@ -417,14 +404,11 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // build_stations_map_figure
-  // ═══════════════════════════════════════════════════════════════════════
   function buildStationsMapFigure(registeredSites) {
     var registered = registeredSites || [];
     var traces = [];
 
-    // Registered sites first (smaller, translucent triangles)
+   
     Object.keys(TECH_COLORS).forEach(function (technology) {
       var subset = registered.filter(function (item) { return item.type === technology; });
       if (!subset.length) return;
@@ -461,7 +445,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
     });
 
-    // Detailed stations (larger, opaque triangles)
     Object.keys(TECH_COLORS).forEach(function (technology) {
       var subset = DETAILED_STATIONS.filter(function (item) { return item.type === technology; });
       if (!subset.length) return;
@@ -507,10 +490,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           center: MAP_CENTER,
           zoom: MAP_ZOOM
         },
-        // ✅ Match the Python fix:
-        //    - dragmode: false  → don't install Plotly's own pan/zoom box;
-        //                         let MapLibre handle pan + wheel-zoom natively.
-        //    - clickmode: "event" → we don't need plotly's select gesture.
+        
         dragmode: false,
         clickmode: "event",
         margin: { l: 0, r: 0, t: 0, b: 0 },
@@ -531,9 +511,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     };
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // build_detail_sidebar
-  // ═══════════════════════════════════════════════════════════════════════
+ 
   function buildDetailSidebar(clickData) {
     if (!clickData || !clickData.points || !clickData.points.length) {
       return "<div>" +
@@ -606,11 +584,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       "</div>";
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // Triangle SDF sprite (JS-only — Plotly's scattermap needs a symbol image
-  // in the MapLibre style; the Python version does this implicitly via
-  // `symbol: "triangle"` because plotly.py bundles the sprite).
-  // ═══════════════════════════════════════════════════════════════════════
+ 
   function makeTriangleSDF(size) {
     var w = size, h = size;
     var data = new Uint8Array(w * h * 4);
@@ -729,12 +703,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // setupMapInteraction
-  // JS equivalent of the Python clientside_callback that force-enables
-  // MapLibre's drag/zoom handlers after each render. This is what makes
-  // panning work reliably.
-  // ═══════════════════════════════════════════════════════════════════════
   function setupMapInteraction(mapDiv) {
     if (!mapDiv) return;
 
