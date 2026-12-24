@@ -39,38 +39,135 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       var x2 = ring[i + 1][0], y2 = ring[i + 1][1];
       area += (x1 * y2 - x2 * y1);
     }
-    // area > 0 = CCW, area < 0 = CW
     var isCW = area < 0;
-    if (isCW !== wantCW) {
-      ring.reverse();
-    }
+    if (isCW !== wantCW) ring.reverse();
   }
-
   function orientPolygon(coords) {
     if (!coords || coords.length === 0) return;
-    orientRing(coords[0], true); // exterior = clockwise
-    for (var i = 1; i < coords.length; i++) {
-      orientRing(coords[i], false); // holes = counter-clockwise
-    }
+    orientRing(coords[0], true);
+    for (var i = 1; i < coords.length; i++) orientRing(coords[i], false);
   }
-
   function orientGeometry(geom) {
     if (!geom) return;
-    if (geom.type === 'Polygon') {
-      orientPolygon(geom.coordinates);
-    } else if (geom.type === 'MultiPolygon') {
-      geom.coordinates.forEach(orientPolygon);
-    } else if (geom.type === 'GeometryCollection') {
-      geom.geometries.forEach(orientGeometry);
+    if (geom.type === 'Polygon') orientPolygon(geom.coordinates);
+    else if (geom.type === 'MultiPolygon') geom.coordinates.forEach(orientPolygon);
+    else if (geom.type === 'GeometryCollection') geom.geometries.forEach(orientGeometry);
+  }
+  function orientGeoJSON(geojson) {
+    if (!geojson || !geojson.features) return geojson;
+    geojson.features.forEach(function (f) { if (f.geometry) orientGeometry(f.geometry); });
+    return geojson;
+  }
+
+  /* ==== Generic sheet loading ==== */
+  function loadSheetRows(url, isCsv, onRows, onError) {
+    if (isCsv) {
+      if (typeof Papa === 'undefined') return onError('PapaParse missing');
+      fetch(url, { cache: 'no-cache' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+        .then(function (txt) {
+          var data = Papa.parse(txt, { header: false, skipEmptyLines: true }).data;
+          onRows(data);
+        })
+        .catch(function (e) { onError(e.message); });
+    } else {
+      if (typeof XLSX === 'undefined') return onError('SheetJS missing');
+      fetch(url, { cache: 'no-cache' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+        .then(function (ab) {
+          var wb = XLSX.read(new Uint8Array(ab), { type: 'array' });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          onRows(XLSX.utils.sheet_to_json(ws, { header: 1, defval: null }));
+        })
+        .catch(function (e) { onError(e.message); });
     }
   }
 
-  function orientGeoJSON(geojson) {
-    if (!geojson || !geojson.features) return geojson;
-    geojson.features.forEach(function (f) {
-      if (f.geometry) orientGeometry(f.geometry);
+  function tryFiles(candidates, onRows, onFail) {
+    var idx = 0;
+    (function next() {
+      if (idx >= candidates.length) return onFail();
+      var c = candidates[idx++];
+      loadSheetRows(c.url, c.isCsv,
+        function (rows) { onRows(rows, c.url); },
+        function (err) { console.warn('[map] ' + c.url + ': ' + err); next(); }
+      );
+    })();
+  }
+
+  function findHeaderRow(table, hints) {
+    for (var i = 0; i < Math.min(table.length, 10); i++) {
+      var row = table[i] || [];
+      for (var j = 0; j < row.length; j++) {
+        var cell = String(row[j] == null ? '' : row[j]).toLowerCase();
+        for (var k = 0; k < hints.length; k++) {
+          if (cell.indexOf(hints[k]) !== -1) return i;
+        }
+      }
+    }
+    return -1;
+  }
+
+  function rowsToObjects(table, headerIdx) {
+    if (headerIdx < 0) headerIdx = 0;
+    var headers = (table[headerIdx] || []).map(function (h) {
+      return String(h == null ? '' : h).trim();
     });
-    return geojson;
+    var out = [];
+    for (var i = headerIdx + 1; i < table.length; i++) {
+      var r = table[i];
+      if (!r || !r.length) continue;
+      var o = {};
+      for (var j = 0; j < headers.length; j++) {
+        if (headers[j]) o[headers[j]] = r[j];
+      }
+      out.push(o);
+    }
+    return out;
+  }
+
+  /* ==== Yearly parser:  Year | ZESCO | REA | <any other institution> ==== */
+  function parseYearly(table) {
+    var hi = findHeaderRow(table, ['year']);
+    if (hi < 0) return null;
+    var objs = rowsToObjects(table, hi);
+    if (!objs.length) return null;
+
+    var headers = Object.keys(objs[0]);
+    var yearKey = null;
+    for (var i = 0; i < headers.length; i++) {
+      if (/year/i.test(headers[i])) { yearKey = headers[i]; break; }
+    }
+    if (!yearKey) return null;
+
+    var instKeys = headers.filter(function (h) { return h !== yearKey; });
+    var out = [];
+    objs.forEach(function (o) {
+      var y = Number(o[yearKey]);
+      if (!isFinite(y) || !y) return;
+      var row = { year: y, total: 0 };
+      instKeys.forEach(function (k) {
+        var v = Number(o[k]);
+        if (!isFinite(v)) v = 0;
+        row[k] = v;
+        row.total += v;
+      });
+      out.push(row);
+    });
+    if (!out.length) return null;
+    // Newest year first
+    out.sort(function (a, b) { return b.year - a.year; });
+    return out;
+  }
+
+  /* ==== Province parser: uses window.ZambiaApp.prepareData ==== */
+  function parseProvince(table) {
+    var hi = findHeaderRow(table, ['province']);
+    if (hi < 0) return null;
+    var objs = rowsToObjects(table, hi);
+    if (!objs.length) return null;
+    var prepared = window.ZambiaApp.prepareData(objs);
+    return prepared || null;
   }
 
   /* ==== Figures ==== */
@@ -102,15 +199,12 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   function buildChoroplethTrace(df, geojson) {
     var geoLookup = {};
     geojson.features.forEach(function (f) {
-      var key = normalizeProvince(f.properties.shapeName);
-      geoLookup[key] = f.properties.shapeName;
+      geoLookup[normalizeProvince(f.properties.shapeName)] = f.properties.shapeName;
     });
-
     var matchedLocations = df.map(function (r) {
       var key = normalizeProvince(r.province);
       return geoLookup[key] || r.province;
     });
-
     return [{
       type: 'choropleth',
       geojson: geojson,
@@ -122,13 +216,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       colorscale: getScale(),
       hovertext: df.map(function (r) { return r.province; }),
       customdata: df.map(function (r) {
-        return [
-          r.target_connections,
-          r.connections,
-          r.target_mw,
-          r.achieved_mw,
-          r.pct_achieved
-        ];
+        return [r.target_connections, r.connections, r.target_mw, r.achieved_mw, r.pct_achieved];
       }),
       hovertemplate:
         '<b>%{hovertext} Province</b><br><br>' +
@@ -141,17 +229,147 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }];
   }
 
-  function loadGeoJSONIfNeeded(drawAll) {
-    if (window.ZAMBIA_GEOJSON) {
-      drawAll(orientGeoJSON(window.ZAMBIA_GEOJSON));
-      return;
+  /* ==== Yearly connections table (newest year first) ==== */
+  function getInstitutionKeys(yearly) {
+    var skip = { year: 1, total: 1 };
+    var set = {};
+    var order = [];
+    yearly.forEach(function (r) {
+      Object.keys(r).forEach(function (k) {
+        var lk = k.toLowerCase();
+        if (!skip[lk] && !set[k]) { set[k] = true; order.push(k); }
+      });
+    });
+    return order;
+  }
+
+  function buildYearlyTable(yearly) {
+    // Newest year first (defensive sort — parseYearly already sorts, but
+    // state.yearly may have been set some other way)
+    yearly = yearly.slice().sort(function (a, b) { return b.year - a.year; });
+
+    var instKeys = getInstitutionKeys(yearly);
+    var cellBase = 'padding:8px 12px;border-bottom:1px solid #f1f5f9;';
+    var thBase   = 'padding:8px 12px;font-size:11px;font-weight:600;border-bottom:2px solid #e2e8f0;background:#f8fafc;color:#64748b;';
+
+    /* header */
+    var headerCells =
+      '<th style="' + thBase + 'text-align:left;">Year</th>';
+    instKeys.forEach(function (k) {
+      headerCells += '<th style="' + thBase + 'text-align:right;">' + k + '</th>';
+    });
+    headerCells += '<th style="' + thBase + 'text-align:right;color:#0f172a;">Total</th>';
+
+    /* body */
+    var bodyRows = '';
+    var colTotals = {};
+    instKeys.forEach(function (k) { colTotals[k] = 0; });
+    var grandTotal = 0;
+
+    yearly.forEach(function (r) {
+      var rowTotal = 0;
+      var cells =
+        '<td style="' + cellBase + 'font-size:12px;font-weight:600;color:#0f172a;">' + r.year + '</td>';
+      instKeys.forEach(function (k) {
+        var v = Number(r[k]) || 0;
+        colTotals[k] += v;
+        rowTotal += v;
+        cells += '<td style="' + cellBase + 'text-align:right;font-size:12px;color:#334155;">' + v.toLocaleString() + '</td>';
+      });
+      grandTotal += rowTotal;
+      cells += '<td style="' + cellBase + 'text-align:right;font-size:12px;font-weight:600;color:#0f172a;">' + rowTotal.toLocaleString() + '</td>';
+      bodyRows += '<tr>' + cells + '</tr>';
+    });
+
+    /* totals footer */
+    var footCell = 'padding:8px 12px;font-size:12px;font-weight:600;color:#0f172a;background:#f8fafc;border-top:2px solid #e2e8f0;';
+    var footCells = '<td style="' + footCell + 'text-align:left;">Total</td>';
+    instKeys.forEach(function (k) {
+      footCells += '<td style="' + footCell + 'text-align:right;">' + colTotals[k].toLocaleString() + '</td>';
+    });
+    footCells += '<td style="' + footCell + 'text-align:right;font-weight:700;">' + grandTotal.toLocaleString() + '</td>';
+
+    return '<table style="width:100%;border-collapse:collapse;">' +
+      '<thead><tr>' + headerCells + '</tr></thead>' +
+      '<tbody>' + bodyRows + '</tbody>' +
+      '<tfoot><tr>' + footCells + '</tr></tfoot>' +
+    '</table>';
+  }
+
+  /* ==== Power from the Ministry register ==== */
+  function getRegisterPower(state) {
+    var plants = (state && state.powerPlantsDf) || null;
+    if (!plants || !plants.length) return null;
+
+    var completedMw = 0, completedCount = 0, pipelineMw = 0, pipelineCount = 0, provSet = {};
+    plants.forEach(function (p) {
+      var cap = Number(p['Capacity (MW)']) || 0;
+      var st = p['Status'] || 'Completed';
+      if (st === 'Completed') {
+        completedMw += cap;
+        completedCount++;
+        provSet[p['Province']] = true;
+      } else {
+        pipelineMw += cap;
+        pipelineCount++;
+      }
+    });
+    return {
+      mw: completedMw, count: completedCount,
+      provinces: Object.keys(provSet).length,
+      pipelineMw: pipelineMw, pipelineCount: pipelineCount
+    };
+  }
+
+  function fmtMw(v) {
+    return (Math.round(v * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
+  }
+
+  function buildPowerProgressCard(state) {
+    var targets = getTargets();
+    var baseStyle = 'background:#fff;border-radius:8px;padding:12px 14px;box-shadow:0 2px 6px rgba(0,0,0,0.08);';
+    var reg = getRegisterPower(state);
+
+    if (!reg) {
+      var msg = state._powerPlantsLoadError
+        ? '<span style="color:#dc2626;font-size:11px;font-weight:600;">Power register not loaded: ' + state._powerPlantsLoadError + '</span>'
+        : '<span style="color:#64748b;font-size:11px;">Loading Ministry of Electricity generation register…</span>';
+      return '<div style="' + baseStyle + '">' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">' +
+          '<span style="font-size:12px;font-weight:600;color:#334155;">Installed Power Capacity</span>' +
+          '<span style="font-size:12px;color:#334155;">— / ' + targets.mw.toLocaleString() + ' MW</span>' +
+        '</div>' +
+        '<div style="height:14px;background:#e2e8f0;border-radius:7px;overflow:hidden;"></div>' +
+        '<div style="margin-top:6px;">' + msg + '</div>' +
+      '</div>';
     }
+
+    var pct = targets.mw > 0 ? (reg.mw / targets.mw) * 100 : 0;
+    var widthPct = Math.min(100, pct);
+    var sub = reg.count + ' operational plants across ' + reg.provinces + ' provinces';
+    if (reg.pipelineCount > 0) {
+      sub += ' · ' + reg.pipelineCount + ' pipeline project' + (reg.pipelineCount === 1 ? '' : 's') +
+             ' (' + fmtMw(reg.pipelineMw) + ' MW)';
+    }
+
+    return '<div style="' + baseStyle + '">' +
+      '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">' +
+        '<span style="font-size:12px;font-weight:600;color:#334155;">Installed Power Capacity <span style="font-weight:400;color:#94a3b8;">(Ministry register)</span></span>' +
+        '<span style="font-size:12px;color:#334155;"><b>' + fmtMw(reg.mw) + '</b> / ' + targets.mw.toLocaleString() + ' MW (' + pct.toFixed(1) + '%)</span>' +
+      '</div>' +
+      '<div style="height:14px;background:#e2e8f0;border-radius:7px;overflow:hidden;">' +
+        '<div style="height:100%;width:' + widthPct.toFixed(1) + '%;' +
+          'background:linear-gradient(90deg,#0066cc,#9932cc,#e60000);transition:width .4s;"></div>' +
+      '</div>' +
+      '<div style="margin-top:5px;font-size:10px;color:#64748b;">' + sub + '</div>' +
+    '</div>';
+  }
+
+  function loadGeoJSONIfNeeded(drawAll) {
+    if (window.ZAMBIA_GEOJSON) { drawAll(orientGeoJSON(window.ZAMBIA_GEOJSON)); return; }
     fetch('data/zambia.geojson')
       .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
-      .then(function (gj) {
-        window.ZAMBIA_GEOJSON = orientGeoJSON(gj);
-        drawAll(window.ZAMBIA_GEOJSON);
-      })
+      .then(function (gj) { window.ZAMBIA_GEOJSON = orientGeoJSON(gj); drawAll(window.ZAMBIA_GEOJSON); })
       .catch(function () {
         var mapDiv = document.getElementById('map-choropleth');
         if (mapDiv) {
@@ -165,26 +383,108 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
   }
 
+  /* Color-bar ticks follow PROVINCIAL_BENCHMARK (60,000 by default) */
+  function buildColoraxis() {
+    var bench = (window.ZambiaApp && window.ZambiaApp.PROVINCIAL_BENCHMARK) || 60000;
+    function k(p) { return Math.round(bench * p / 1000) + 'k'; }
+    return {
+      colorbar: {
+        title: { text: 'Connections %' },
+        tickvals: [0, 25, 50, 75, 100],
+        ticktext: [
+          '0% (0)',
+          '25% (' + k(0.25) + ')',
+          '50% (' + k(0.50) + ')',
+          '75% (' + k(0.75) + ')',
+          '100% (' + Math.round(bench / 1000) + 'k)'
+        ]
+      }
+    };
+  }
+
   window.ZambiaApp.Tabs.map = {
     render: function (container, state) {
       var df = state.df || [];
       var targets = getTargets();
+      var yearly = Array.isArray(state.yearly) ? state.yearly : null;
 
       container.innerHTML =
         '<div style="display:flex;flex-direction:column;gap:12px;">' +
+          buildPowerProgressCard(state) +
+
           '<div style="background:#fff;border-radius:8px;padding:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
             '<div id="map-choropleth" style="height:56vh;"></div>' +
           '</div>' +
+
           '<div style="background:#fff;border-radius:8px;padding:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
             '<div id="map-bar" style="height:38vh;"></div>' +
           '</div>' +
+
+          '<div style="background:#fff;border-radius:8px;padding:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
+            '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;padding:0 4px;">' +
+              '<div style="font-size:13px;font-weight:600;color:#1e293b;">Connections Made per Year</div>' +
+              '<div style="font-size:11px;color:#64748b;">Target: ' + targets.connections.toLocaleString() + ' / yr</div>' +
+            '</div>' +
+            '<div id="map-yearly"></div>' +
+          '</div>' +
         '</div>';
 
+      /* ---- Kick off auto-loads on first visit ---- */
+
+      // Ministry register (top MW bar)
+      if (!state.powerPlantsDf && !state._powerPlantsAutoloadAttempted) {
+        var pp = window.ZambiaApp.Tabs.power_plants;
+        if (pp && typeof pp.ensureLoaded === 'function') pp.ensureLoaded(state);
+      }
+
+      // connections_made.xlsx → state.yearly
+      if (!state._yearlyAutoloadAttempted) {
+        state._yearlyAutoloadAttempted = true;
+        tryFiles(
+          [
+            { url: 'data/connections_made.xlsx', isCsv: false },
+            { url: 'data/connections_made.csv',  isCsv: true }
+          ],
+          function (table, src) {
+            var parsed = parseYearly(table);
+            if (parsed && parsed.length) {
+              state.yearly = parsed;
+              state._yearlySource = src;
+              window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+            } else {
+              console.warn('[map] connections_made: 0 usable rows from ' + src);
+            }
+          },
+          function () { console.warn('[map] connections_made file not found (tried .xlsx then .csv).'); }
+        );
+      }
+
+      // connections_per_province.xlsx → state.df  (skipped if user uploaded a CSV)
+      if (!state._provinceAutoloadAttempted && !state._csvUploaded) {
+        state._provinceAutoloadAttempted = true;
+        tryFiles(
+          [
+            { url: 'data/connections_per_province.xlsx', isCsv: false },
+            { url: 'data/connections_per_province.csv',  isCsv: true }
+          ],
+          function (table, src) {
+            var parsed = parseProvince(table);
+            if (parsed && parsed.length) {
+              state.df = parsed;
+              state._provinceSource = src;
+              window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+            } else {
+              console.warn('[map] connections_per_province: 0 usable rows from ' + src);
+            }
+          },
+          function () { console.warn('[map] connections_per_province file not found (tried .xlsx then .csv).'); }
+        );
+      }
+
+      /* ---- Bar chart ---- */
       var barDiv = document.getElementById('map-bar');
       if (barDiv && typeof Plotly !== 'undefined') {
-        var maxPct = df.length
-          ? Math.max.apply(null, df.map(function (r) { return r.pct_achieved; }))
-          : 0;
+        var maxPct = df.length ? Math.max.apply(null, df.map(function (r) { return r.pct_achieved; })) : 0;
         Plotly.newPlot(barDiv, buildBarTrace(df), {
           margin: { r: 15, t: 30, l: 40, b: 30 },
           yaxis: {
@@ -193,14 +493,25 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
             tickfont: { size: 10 }
           },
           xaxis: { title: '', tickfont: { size: 10 } },
-          title: {
-            text: 'Provincial Connection Target Completion (%)',
-            x: 0.5,
-            font: { size: 13 }
-          }
+          title: { text: 'Provincial Connection Target Completion (%)', x: 0.5, font: { size: 13 } }
         }, { responsive: true, displaylogo: false });
       }
 
+      /* ---- Yearly connections table ---- */
+      var yearlyDiv = document.getElementById('map-yearly');
+      if (yearlyDiv) {
+        if (!yearly || yearly.length === 0) {
+          yearlyDiv.innerHTML =
+            '<div style="padding:24px;color:#64748b;text-align:center;font-size:12px;">' +
+              'Yearly connections not loaded. Place <code>data/connections_made.xlsx</code> ' +
+              '(columns: <code>Year</code> + one column per institution, e.g. <code>ZESCO</code>, <code>REA</code>).' +
+            '</div>';
+        } else {
+          yearlyDiv.innerHTML = buildYearlyTable(yearly);
+        }
+      }
+
+      /* ---- Map ---- */
       loadGeoJSONIfNeeded(function (geojson) {
         var mapDiv = document.getElementById('map-choropleth');
         if (!mapDiv || typeof Plotly === 'undefined') return;
@@ -217,13 +528,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
             x: 0.5
           },
           geo: { fitbounds: 'locations', visible: false },
-          coloraxis: {
-            colorbar: {
-              title: { text: 'Connections %' },
-              tickvals: [0, 25, 50, 75, 100],
-              ticktext: ['0% (0)', '25% (1.25k)', '50% (2.5k)', '75% (3.75k)', '100% (5k)']
-            }
-          }
+          coloraxis: buildColoraxis()
         }, { responsive: true, displaylogo: false });
       });
     }

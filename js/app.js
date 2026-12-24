@@ -1,7 +1,13 @@
-
+/* =========================================================
+   Zambia Electrification Monitoring System — App Shell
+   No Python, no server. Everything runs in the browser.
+   ========================================================= */
 
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs  = window.ZambiaApp.Tabs  || {};
+
+window.ZambiaApp.NATIONAL_ANNUAL_TARGET = 120000;
+window.ZambiaApp.PROVINCIAL_BENCHMARK   = 60000;   // ← CHANGE (was 12000)
 
 /* ---------- Shared state ---------- */
 window.ZambiaApp.State = {
@@ -9,6 +15,7 @@ window.ZambiaApp.State = {
   version: 0,
   currentPath: '/',
   powerPlantsDf: null,       // populated by power_plants tab upload, if any
+  yearly: null,              // ← CHANGE: populated by connections_made.xlsx
   registeredSites: [],       // populated by overview tab coordinates upload
 };
 
@@ -20,30 +27,33 @@ window.ZambiaApp.routes = {
   '/partners':   'partners',
 };
 
-/* ---------- Sample dataset (placeholder until real CSV is loaded) ----------
-   Columns match what overview_tab.py + map_tab.py expect.
-   Replace with real numbers from data_loader.py when you paste it.
-*/
+/* ---------- Sample dataset (placeholder until real CSV is loaded) ---------- */
 window.ZambiaApp.SAMPLE_DF = [
-  { province: 'Central',        connections: 2100, target_connections: 12000, achieved_mw: 320, target_mw: 1000 },
-  { province: 'Copperbelt',     connections: 3800, target_connections: 12000, achieved_mw: 680, target_mw: 1000 },
-  { province: 'Eastern',        connections: 1450, target_connections: 12000, achieved_mw: 180, target_mw: 1000 },
-  { province: 'Luapula',        connections: 1200, target_connections: 12000, achieved_mw: 120, target_mw: 1000 },
-  { province: 'Lusaka',         connections: 4400, target_connections: 12000, achieved_mw: 800, target_mw: 1000 },
-  { province: 'Muchinga',       connections:  950, target_connections: 12000, achieved_mw: 100, target_mw: 1000 },
-  { province: 'Northern',       connections: 1100, target_connections: 12000, achieved_mw: 160, target_mw: 1000 },
-  { province: 'North-Western',  connections:  900, target_connections: 12000, achieved_mw: 110, target_mw: 1000 },
-  { province: 'Southern',       connections: 2950, target_connections: 12000, achieved_mw: 520, target_mw: 1000 },
-  { province: 'Western',        connections:  750, target_connections: 12000, achieved_mw:  90, target_mw: 1000 },
+  { province: 'Central',        connections: 2100, target_connections: 60000, achieved_mw: 320, target_mw: 1000 }, // ← CHANGE
+  { province: 'Copperbelt',     connections: 3800, target_connections: 60000, achieved_mw: 680, target_mw: 1000 }, // ← CHANGE
+  { province: 'Eastern',        connections: 1450, target_connections: 60000, achieved_mw: 180, target_mw: 1000 }, // ← CHANGE
+  { province: 'Luapula',        connections: 1200, target_connections: 60000, achieved_mw: 120, target_mw: 1000 }, // ← CHANGE
+  { province: 'Lusaka',         connections: 4400, target_connections: 60000, achieved_mw: 800, target_mw: 1000 }, // ← CHANGE
+  { province: 'Muchinga',       connections:  950, target_connections: 60000, achieved_mw: 100, target_mw: 1000 }, // ← CHANGE
+  { province: 'Northern',       connections: 1100, target_connections: 60000, achieved_mw: 160, target_mw: 1000 }, // ← CHANGE
+  { province: 'North-Western',  connections:  900, target_connections: 60000, achieved_mw: 110, target_mw: 1000 }, // ← CHANGE
+  { province: 'Southern',       connections: 2950, target_connections: 60000, achieved_mw: 520, target_mw: 1000 }, // ← CHANGE
+  { province: 'Western',        connections:  750, target_connections: 60000, achieved_mw:  90, target_mw: 1000 }, // ← CHANGE
 ];
 
 /* ---------- Derived-column computation ---------- */
 window.ZambiaApp.enrichRow = function (row) {
-  var tc   = Number(row.target_connections) || 5000;
-  var tmw  = Number(row.target_mw)          || 1000;
-  var conn = Number(row.connections)        || 0;
-  var amw  = Number(row.achieved_mw)        || 0;
-  var pctConn = tc > 0 ? (conn / tc) * 100 : 0;
+  var defaultProvTarget = window.ZambiaApp.PROVINCIAL_BENCHMARK;
+  var nationalTarget    = window.ZambiaApp.NATIONAL_ANNUAL_TARGET;
+
+  var rawTc = Number(row.target_connections);
+  var tc    = (!rawTc || rawTc === 60000) ? defaultProvTarget : rawTc;   // ← CHANGE (was 5000)
+  var tmw   = Number(row.target_mw)   || 1000;
+  var conn  = Number(row.connections) || 0;
+  var amw   = Number(row.achieved_mw) || 0;
+
+  var pctConn     = tc > 0 ? (conn / tc) * 100 : 0;
+  var pctNational = nationalTarget > 0 ? (conn / nationalTarget) * 100 : 0;
 
   return {
     province:           row.province,
@@ -52,11 +62,12 @@ window.ZambiaApp.enrichRow = function (row) {
     achieved_mw:        amw,
     target_mw:          tmw,
     pct_achieved:       pctConn,
-    color_pct:          pctConn,   // map coloring uses this
+    pct_of_national:    pctNational,
+    color_pct:          Math.min(100, Math.max(0, pctConn)),
   };
 };
 
-
+/* ---------- Validate + prepare a raw array ---------- */
 window.ZambiaApp.prepareData = function (rawRows) {
   if (!Array.isArray(rawRows) || rawRows.length === 0) return null;
 
@@ -73,11 +84,12 @@ window.ZambiaApp.prepareData = function (rawRows) {
     var prov = String(row[provKey] !== undefined ? row[provKey] : '').trim();
     if (!prov) return;
 
+    var rawTc = Number(row[lowerMap['target_connections']]);
     var record = { province: prov };
     record.connections        = Number(row[connKey]) || 0;
-    record.target_connections = Number(row[lowerMap['target_connections']]) || 5000;
-    record.achieved_mw        = Number(row[lowerMap['achieved_mw']])        || 0;
-    record.target_mw          = Number(row[lowerMap['target_mw']])          || 1000;
+    record.target_connections = (!rawTc || rawTc === 60000) ? window.ZambiaApp.PROVINCIAL_BENCHMARK : rawTc; // ← CHANGE (was 5000)
+    record.achieved_mw        = Number(row[lowerMap['achieved_mw']]) || 0;
+    record.target_mw          = Number(row[lowerMap['target_mw']])   || 1000;
 
     out.push(window.ZambiaApp.enrichRow(record));
   });
@@ -137,7 +149,7 @@ window.ZambiaApp.navigate = function (path) {
 
 window.ZambiaApp.currentPath = function () {
   var hash = window.location.hash || '#/';
-  hash = hash.slice(1); // drop leading '#'
+  hash = hash.slice(1);
   if (!hash || hash === '/') return '/';
   return hash;
 };
@@ -174,6 +186,7 @@ window.ZambiaApp.handleCsvFile = function (file) {
         return;
       }
       window.ZambiaApp.State.df = prepared;
+      window.ZambiaApp.State._csvUploaded = true;   // ← CHANGE: wins over auto-loaded province file
       window.ZambiaApp.State.version++;
       window.ZambiaApp.setStatus('✅ Loaded: ' + file.name, 'success');
       window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
@@ -186,25 +199,22 @@ window.ZambiaApp.handleCsvFile = function (file) {
 
 /* ---------- Boot ---------- */
 window.ZambiaApp.boot = function () {
-  // 1. Seed state with sample data
   var seed = window.ZambiaApp.prepareData(window.ZambiaApp.SAMPLE_DF);
   window.ZambiaApp.State.df = seed || [];
 
-  // 2. Wire tab bar
   document.querySelectorAll('.tab-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
       window.ZambiaApp.navigate(btn.dataset.path);
     });
   });
 
-  // 3. Wire toolbar
   var fileInput = document.getElementById('csv-upload');
   if (fileInput) {
     fileInput.addEventListener('change', function (e) {
       if (e.target.files && e.target.files[0]) {
         window.ZambiaApp.handleCsvFile(e.target.files[0]);
       }
-      e.target.value = ''; // allow re-uploading the same file
+      e.target.value = '';
     });
   }
 
@@ -226,9 +236,6 @@ window.ZambiaApp.boot = function () {
     });
   }
 
-  // 4. Wire hash routing
   window.addEventListener('hashchange', window.ZambiaApp.onHashChange);
-
-  // 5. Initial render
   window.ZambiaApp.onHashChange();
 };
