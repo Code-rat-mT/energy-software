@@ -65,7 +65,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     var headerIdx = 0;
     var nameHints = ['name', 'plant', 'project', 'site', 'station', 'title'];
     var capHints  = ['capacity', 'mw', 'cap'];
-    // Try to find a header row within first 10 rows
     for (var r = 0; r < Math.min(table.length, 10); r++) {
       var row = table[r];
       if (!row || row.length < 2) continue;
@@ -241,44 +240,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       'white-space:nowrap;margin-right:12px;">🗺️ Map + Details</button>';
   }
 
-  function buildProvinceCard(province, plants) {
-    var provPlants = plants.filter(function (p) { return p["Province"] === province; });
-    provPlants.sort(function (a, b) {
-      if (a["Type"] !== b["Type"]) return a["Type"].localeCompare(b["Type"]);
-      return b["Capacity (MW)"] - a["Capacity (MW)"];
-    });
-    var headerBase = 'padding:8px 12px;border-bottom:1px solid #e2e8f0;background:#f8fafc;border-radius:6px 6px 0 0;display:flex;justify-content:space-between;align-items:center;';
-    var cardBase = 'background:#fff;border-radius:6px;border:1px solid #e2e8f0;box-shadow:0 1px 3px rgba(0,0,0,0.05);break-inside:avoid;margin-bottom:10px;overflow:hidden;';
-    var thStyle = 'padding:4px 6px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;';
-    if (!provPlants.length) {
-      return '<div style="' + cardBase + '"><div style="' + headerBase + '">' +
-        '<span style="font-weight:600;color:#0f172a;font-size:13px;">' + province + '</span></div>' +
-        '<div style="padding:12px;color:#94a3b8;font-size:11px;text-align:center;font-style:italic;">No plants recorded</div></div>';
-    }
-    var totalMw = provPlants.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
-    var completedCount = provPlants.filter(function (p) { return p["Status"] === "Completed"; }).length;
-    var rowsHtml = provPlants.map(function (p) {
-      var sc = STATUS_COLORS[p["Status"]] || ["#475569", "#f1f5f9"];
-      var tc = TECH_COLORS[p["Type"]] || ["#475569", "#f1f5f9"];
-      return '<tr style="border-top:1px solid #f1f5f9;">' +
-        '<td style="padding:4px 6px;font-weight:500;font-size:11px;color:#0f172a;">' + p["Plant Name"] + '</td>' +
-        '<td style="padding:4px 6px;color:#64748b;font-size:10px;">' + p["Owner"] + '</td>' +
-        '<td style="padding:4px 6px;text-align:center;"><span style="padding:1px 5px;border-radius:3px;font-size:9px;background:' + tc[1] + ';color:' + tc[0] + ';font-weight:600;white-space:nowrap;">' + p["Type"] + '</span></td>' +
-        '<td style="padding:4px 6px;text-align:right;font-size:11px;color:#0f172a;">' + Number(p["Capacity (MW)"]).toFixed(1) + '</td>' +
-        '<td style="padding:4px 6px;text-align:center;"><span style="padding:1px 6px;border-radius:3px;font-size:9px;background:' + sc[1] + ';color:' + sc[0] + ';font-weight:600;white-space:nowrap;">' + p["Status"] + '</span></td></tr>';
-    }).join('');
-    return '<div style="' + cardBase + '"><div style="' + headerBase + '"><div>' +
-      '<span style="font-weight:600;color:#0f172a;font-size:13px;">' + province + '</span>' +
-      '<span style="color:#64748b;font-size:10px;margin-left:6px;">  ' + provPlants.length + ' plants</span></div><div>' +
-      '<span style="color:#0066cc;font-weight:600;font-size:12px;">' + totalMw.toFixed(1) + ' MW</span>' +
-      '<span style="color:#10b981;font-size:9px;margin-left:6px;font-weight:600;">  ' + completedCount + '/' + provPlants.length + ' done</span></div></div>' +
-      '<table style="width:100%;border-collapse:collapse;"><thead><tr>' +
-      '<th style="' + thStyle + '">Plant</th><th style="' + thStyle + '">Owner</th>' +
-      '<th style="' + thStyle + 'text-align:center;">Tech</th>' +
-      '<th style="' + thStyle + 'text-align:right;">MW</th>' +
-      '<th style="' + thStyle + 'text-align:center;">Status</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
-  }
-
   function kpiCard(title, value, subtitle, valueColor, borderTop) {
     return '<div style="background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid ' + (borderTop || '#0066cc') + ';">' +
       '<div style="color:#64748b;font-size:11px;">' + title + '</div>' +
@@ -340,7 +301,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         .then(function (payload) {
           var rows;
           if (c.isCsv) {
-            // parse as 2D array so header detection can handle title rows / BOM
             var table = Papa.parse(payload, { header: false, skipEmptyLines: true }).data;
             rows = tableToObjects(table);
           } else {
@@ -391,7 +351,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
   }
 
-  /* -------- Loaded state -------- */
+  /* -------- Loaded state (chart only, no province list) -------- */
   function renderLoadedState(container, state) {
     var plants = state.powerPlantsDf || [];
     var completed = plants.filter(function (p) { return p["Status"] === "Completed"; });
@@ -403,10 +363,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     var ucCap = uc.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
     var totalCap = plants.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
     var totalPlants = plants.length;
-
-    var ordered = PROVINCES.slice();
-    plants.forEach(function (p) { if (ordered.indexOf(p["Province"]) === -1) ordered.push(p["Province"]); });
-    var cardsHtml = ordered.map(function (prov) { return buildProvinceCard(prov, plants); }).join('');
     var opShare = totalCap > 0 ? (completedCap / totalCap * 100) : 0;
 
     container.innerHTML =
@@ -425,9 +381,8 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           kpiCard('Operational Share', opShare.toFixed(1) + '%', 'of total register online', '#0066cc', '#0066cc') +
         '</div>' +
         '<div style="background:#fff;border-radius:8px;padding:6px;margin-bottom:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
-          '<div id="power-plants-chart" style="height:280px;"></div>' +
+          '<div id="power-plants-chart" style="height:420px;"></div>' +
         '</div>' +
-        '<div style="column-count:2;column-gap:10px;">' + cardsHtml + '</div>' +
       '</div>';
 
     var chartDiv = document.getElementById('power-plants-chart');
