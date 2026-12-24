@@ -118,7 +118,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   function normalizeStatus(raw) {
     var s = String(raw || "").toLowerCase();
     if (/under|construct|building/.test(s)) return "Under Construction";
-    if (/plan|propos|future/.test(s)) return "Planned";
+    if (/plan|propos|future|feasib/.test(s)) return "Planned";
     if (/complete|operat|online|running/.test(s)) return "Completed";
     return "Completed";
   }
@@ -224,6 +224,56 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     };
   }
 
+  /* -------- Pipeline lists -------- */
+  function renderPipelineLists(plants) {
+    var underConstruction = plants.filter(function (p) { return p["Status"] === "Under Construction"; });
+    var feasibility      = plants.filter(function (p) { return p["Status"] === "Planned"; });
+
+    function buildList(items, emptyMsg) {
+      if (!items.length) {
+        return '<div style="padding:24px;color:#94a3b8;text-align:center;font-style:italic;font-size:12px;">' + emptyMsg + '</div>';
+      }
+      items.sort(function (a, b) { return (Number(b["Capacity (MW)"]) || 0) - (Number(a["Capacity (MW)"]) || 0); });
+      var rows = items.map(function (p) {
+        var tc = TECH_COLORS[p["Type"]] || ["#475569", "#f1f5f9"];
+        return '<tr style="border-top:1px solid #f1f5f9;">' +
+          '<td style="padding:6px 8px;font-weight:500;font-size:11px;color:#0f172a;word-break:break-word;">' + p["Plant Name"] + '</td>' +
+          '<td style="padding:6px 8px;font-size:10px;color:#64748b;word-break:break-word;">' + p["Owner"] + '</td>' +
+          '<td style="padding:6px 8px;text-align:center;"><span style="padding:1px 5px;border-radius:3px;font-size:9px;background:' + tc[1] + ';color:' + tc[0] + ';font-weight:600;white-space:nowrap;">' + p["Type"] + '</span></td>' +
+          '<td style="padding:6px 8px;text-align:right;font-size:11px;color:#0f172a;white-space:nowrap;">' + Number(p["Capacity (MW)"]).toFixed(1) + '</td>' +
+          '<td style="padding:6px 8px;font-size:10px;color:#64748b;">' + p["Province"] + '</td>' +
+          '</tr>';
+      }).join('');
+      return '<table style="width:100%;border-collapse:collapse;">' +
+        '<thead><tr>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Plant</th>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Owner</th>' +
+        '<th style="padding:6px 8px;text-align:center;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Tech</th>' +
+        '<th style="padding:6px 8px;text-align:right;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">MW</th>' +
+        '<th style="padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Province</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+
+    function buildColumn(title, subtitle, items, headerColor, emptyMsg) {
+      var total = items.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
+      return '<div style="flex:1;min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.05);">' +
+        '<div style="padding:10px 12px;border-bottom:1px solid #e2e8f0;background:' + headerColor + ';">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+            '<span style="font-weight:600;color:white;font-size:13px;">' + title + '</span>' +
+            '<span style="font-weight:600;color:white;font-size:11px;white-space:nowrap;">' + items.length + ' · ' + total.toFixed(1) + ' MW</span>' +
+          '</div>' +
+          '<div style="font-size:10px;color:rgba(255,255,255,0.9);margin-top:2px;">' + subtitle + '</div>' +
+        '</div>' +
+        '<div style="max-height:380px;overflow-y:auto;">' + buildList(items, emptyMsg) + '</div>' +
+      '</div>';
+    }
+
+    return '<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;">' +
+      buildColumn('Under Construction', 'Active builds in the register', underConstruction, '#f59e0b', 'No plants under construction') +
+      buildColumn('Feasibility Studies', 'Planned projects under study', feasibility, '#64748b', 'No feasibility studies recorded') +
+    '</div>';
+  }
+
   /* -------- UI builders -------- */
   function buildUploadCard(prominent) {
     var h = prominent ? 140 : 52;
@@ -247,6 +297,33 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       '<div style="color:#64748b;font-size:10px;">' + subtitle + '</div></div>';
   }
 
+  function totalCapacityKpiCard(completedCap, completedCount, completedProvCount, showingPipeline) {
+    var hint = showingPipeline ? 'Click to view chart ←' : 'Chart displayed';
+    var borderColor = '#0066cc';
+    return '<div id="total-capacity-kpi-card" style="background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid ' + borderColor + ';cursor:pointer;">' +
+      '<div style="color:#64748b;font-size:11px;">Total Installed Capacity</div>' +
+      '<div style="margin:2px 0;color:#0f172a;font-size:19px;font-weight:600;">' + completedCap.toFixed(1) + ' MW</div>' +
+      '<div style="color:#64748b;font-size:10px;">' + completedCount + ' operational plants across ' + completedProvCount + ' provinces</div>' +
+      '<div style="color:#0066cc;font-size:10px;margin-top:3px;font-weight:600;">' + hint + '</div>' +
+    '</div>';
+  }
+
+  function pipelineKpiCard(plants, showingPipeline) {
+    var uc = plants.filter(function (p) { return p["Status"] === "Under Construction"; });
+    var fs = plants.filter(function (p) { return p["Status"] === "Planned"; });
+    var ucCap = uc.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
+    var fsCap = fs.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
+    var totalCap = ucCap + fsCap;
+    var hint = showingPipeline ? 'Click to return to chart ←' : 'Click to view pipeline lists →';
+    var borderColor = showingPipeline ? '#0066cc' : '#f59e0b';
+    return '<div id="pipeline-kpi-card" style="background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid ' + borderColor + ';cursor:pointer;">' +
+      '<div style="color:#64748b;font-size:11px;">Pipeline Projects</div>' +
+      '<div style="margin:2px 0;color:#f59e0b;font-size:19px;font-weight:600;">' + totalCap.toFixed(1) + ' MW</div>' +
+      '<div style="color:#64748b;font-size:10px;">' + uc.length + ' under construction · ' + fs.length + ' feasibility studies</div>' +
+      '<div style="color:#0066cc;font-size:10px;margin-top:3px;font-weight:600;">' + hint + '</div>' +
+    '</div>';
+  }
+
   /* -------- Auto-load -------- */
   function autoLoadRegister(container, state) {
     state._powerPlantsAutoloadAttempted = true;
@@ -267,7 +344,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       if (msgEl) msgEl.textContent = msg;
     }
 
-    // 1) ZAMBIA_AUTOLOAD (from auto_data.js or baked autoload.js)
     if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.powerPlantsRows && window.ZAMBIA_AUTOLOAD.powerPlantsRows.length > 0) {
       var parsed = parsePowerPlants(window.ZAMBIA_AUTOLOAD.powerPlantsRows);
       if (parsed && parsed.length > 0) {
@@ -276,7 +352,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       }
     }
 
-    // 2) Direct fetch fallback
     var candidates = [
       { url: 'data/ministry_electricity_generation_register.xlsx', isCsv: false },
       { url: 'data/ministry_electricity_generation_register.csv',  isCsv: true }
@@ -351,7 +426,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
   }
 
-  /* -------- Loaded state (chart only, no province list) -------- */
+  /* -------- Loaded state (chart or pipeline lists) -------- */
   function renderLoadedState(container, state) {
     var plants = state.powerPlantsDf || [];
     var completed = plants.filter(function (p) { return p["Status"] === "Completed"; });
@@ -359,36 +434,63 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     var completedProvSet = {};
     completed.forEach(function (p) { completedProvSet[p["Province"]] = true; });
     var completedProvCount = Object.keys(completedProvSet).length;
-    var uc = plants.filter(function (p) { return p["Status"] === "Under Construction"; });
-    var ucCap = uc.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
-    var totalCap = plants.reduce(function (s, p) { return s + (Number(p["Capacity (MW)"]) || 0); }, 0);
-    var totalPlants = plants.length;
-    var opShare = totalCap > 0 ? (completedCap / totalCap * 100) : 0;
+    var showingPipeline = !!state._powerPlantsShowPipeline;
+
+    var contentSection;
+    if (showingPipeline) {
+      contentSection =
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
+          '<div style="font-size:12px;color:#64748b;">Pipeline projects from the register</div>' +
+          '<button id="back-to-chart-btn" style="background:#fff;color:#0066cc;font-weight:600;font-size:11px;padding:6px 12px;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;">← Back to Chart</button>' +
+        '</div>' +
+        '<div style="margin-bottom:10px;">' + renderPipelineLists(plants) + '</div>';
+    } else {
+      contentSection =
+        '<div style="background:#fff;border-radius:8px;padding:6px;margin-bottom:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
+          '<div id="power-plants-chart" style="height:420px;"></div>' +
+        '</div>';
+    }
 
     container.innerHTML =
       '<div>' +
         '<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px;">' +
-          '<h3 style="margin:0;color:#1e293b;font-size:17px;flex:1;">Power Plants by Province</h3>' +
+          '<h3 style="margin:0;color:#1e293b;font-size:17px;flex:1;">' + (showingPipeline ? 'Pipeline Projects' : 'Power Plants by Province') + '</h3>' +
           buildOpenMapButton() +
           '<div style="width:340px;">' + buildUploadCard(false) + '</div>' +
         '</div>' +
         '<div id="map-launch-status" style="font-size:11px;margin-bottom:4px;min-height:14px;"></div>' +
         '<div id="upload-status" style="font-size:11px;margin-bottom:8px;text-align:right;min-height:14px;"></div>' +
         '<div style="display:flex;gap:10px;margin-bottom:10px;">' +
-          kpiCard('Total Installed Capacity', completedCap.toFixed(1) + ' MW', completed.length + ' operational plants across ' + completedProvCount + ' provinces', '#0f172a', '#0066cc') +
-          kpiCard('Under Construction', ucCap.toFixed(1) + ' MW', uc.length + ' plants building', '#f59e0b', '#f59e0b') +
-          kpiCard('Full Register Pipeline', totalCap.toFixed(1) + ' MW', totalPlants + ' total plants (incl. planned)', '#10b981', '#10b981') +
-          kpiCard('Operational Share', opShare.toFixed(1) + '%', 'of total register online', '#0066cc', '#0066cc') +
+          totalCapacityKpiCard(completedCap, completed.length, completedProvCount, showingPipeline) +
+          pipelineKpiCard(plants, showingPipeline) +
         '</div>' +
-        '<div style="background:#fff;border-radius:8px;padding:6px;margin-bottom:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);">' +
-          '<div id="power-plants-chart" style="height:420px;"></div>' +
-        '</div>' +
+        contentSection +
       '</div>';
 
-    var chartDiv = document.getElementById('power-plants-chart');
-    if (chartDiv && typeof Plotly !== 'undefined') {
-      var fig = buildPowerPlantsChart(plants);
-      Plotly.newPlot(chartDiv, fig.data, fig.layout, { responsive: true, displaylogo: false });
+    var totalCard = document.getElementById('total-capacity-kpi-card');
+    if (totalCard) totalCard.addEventListener('click', function () {
+      state._powerPlantsShowPipeline = false;
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+    });
+
+    var pk = document.getElementById('pipeline-kpi-card');
+    if (pk) pk.addEventListener('click', function () {
+      state._powerPlantsShowPipeline = !state._powerPlantsShowPipeline;
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+    });
+
+    var backBtn = document.getElementById('back-to-chart-btn');
+    if (backBtn) backBtn.addEventListener('click', function () {
+      state._powerPlantsShowPipeline = false;
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+    });
+
+    if (!showingPipeline) {
+      var chartDiv = document.getElementById('power-plants-chart');
+      if (chartDiv && typeof Plotly !== 'undefined') {
+        var fig = buildPowerPlantsChart(plants);
+        Plotly.newPlot(chartDiv, fig.data, fig.layout, { responsive: true, displaylogo: false });
+      }
     }
 
     wireUpload(container, state);
@@ -462,6 +564,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     state.powerPlantsDf = parsed;
     state._powerPlantsAutoloadAttempted = true;
     state._powerPlantsLoadError = null;
+    state._powerPlantsShowPipeline = false; // reset view on new upload
     window.ZambiaApp.State.version++;
     window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
     setTimeout(function () {
@@ -473,7 +576,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   /* -------- Main render -------- */
   window.ZambiaApp.Tabs.power_plants = {
     render: function (container, state) {
-      // Auto-load from ZAMBIA_AUTOLOAD if available
       if ((!state.powerPlantsDf || !state.powerPlantsDf.length) &&
           window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.powerPlantsRows &&
           window.ZAMBIA_AUTOLOAD.powerPlantsRows.length > 0 &&
