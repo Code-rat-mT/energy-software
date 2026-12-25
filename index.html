@@ -12,27 +12,26 @@
     <!-- ===== Toolbar ===== -->
     <div class="toolbar">
       <label class="btn btn-primary" for="csv-upload">
-        📂 Load Provincial CSV Data…
       </label>
       <input id="csv-upload" type="file" accept=".csv" hidden>
 
-      <button id="refresh-btn" class="btn btn-secondary">🔄 Refresh Views</button>
-      <button id="detach-btn" class="btn btn-dark">🗗 Open Current Tab in New Window</button>
+      <button id="refresh-btn" class="btn btn-secondary"></button>
+      <button id="detach-btn" class="btn btn-dark"></button>
 
       <span id="status-label" class="status-label">
-       
+        Loaded default dataset (10 provinces)
       </span>
     </div>
 
     <!-- ===== Tab bar ===== -->
     <nav class="tab-bar" id="tab-bar">
-      <button class="tab-btn active" data-path="/">📊 Overview</button>
-      <button class="tab-btn" data-path="/map">🗺️ Performance</button>
-      <button class="tab-btn" data-path="/projects">⚡ Power Plants</button>
+      <button class="tab-btn active" data-path="/">Overview</button>
+      <button class="tab-btn" data-path="/map">Performance</button>
+      <button class="tab-btn" data-path="/projects">Power Plants</button>
       <button class="tab-btn" data-path="/partners">Projects</button>
     </nav>
 
-    
+    <!-- ===== Page content ===== -->
     <main id="page-content"></main>
 
   </div>
