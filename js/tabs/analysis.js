@@ -1,4 +1,3 @@
-
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
@@ -55,6 +54,33 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         "Planned": "#64748b"
     };
 
+    // Illustrative energy-mix scenario, not official forecasts.
+    const ENERGY_MIX_PROJECTION = {
+        years: [
+            2026, 2027, 2028, 2029, 2030,
+            2031, 2032, 2033, 2034, 2035,
+            2036, 2037, 2038, 2039, 2040
+        ],
+
+        hydro: [
+            60, 55, 50, 45, 40,
+            39, 38, 37.5, 37, 36,
+            36, 35.5, 35, 35, 35
+        ],
+
+        solar: [
+            20, 22, 25, 29, 33,
+            34, 35, 36, 37, 38,
+            39, 40, 41, 42, 43
+        ],
+
+        other: [
+            20, 23, 25, 26, 27,
+            27, 27, 26.5, 26, 26,
+            25, 24.5, 24, 23, 22
+        ]
+    };
+
     let cachedData = null;
     let loadingPromise = null;
 
@@ -100,7 +126,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         text = text.replace(/,/g, "");
 
-        // Handles expressions such as 2x135 or 100 + 50.
         const expression = text
             .replace(/[xX×]/g, "*")
             .replace(/MW/gi, "")
@@ -399,7 +424,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         }
 
-        // Optional CSV fallback for the generation register.
         if (csvFallback) {
 
             try {
@@ -466,8 +490,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         const mainRegister = generation.value;
 
-        // Prefer dedicated pipeline files when they contain records.
-        // Otherwise, use the corresponding statuses from the main register.
         const constructionRecords =
             construction.status === "fulfilled" &&
             construction.value.length > 0
@@ -497,7 +519,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
             })
         };
 
-        // Populate shared state when available, without depending on it.
         if (window.ZambiaApp && window.ZambiaApp.State) {
 
             window.ZambiaApp.State.powerPlantsDf = mainRegister.map(
@@ -842,6 +863,125 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
 
     /* =====================================================
+       PROJECTED ENERGY MIX LINE CHART
+    ===================================================== */
+
+    function renderEnergyMixChart() {
+
+        const projection = ENERGY_MIX_PROJECTION;
+
+        const traces = [
+
+            {
+                x: projection.years,
+                y: projection.hydro,
+                type: "scatter",
+                mode: "lines",
+                name: "Hydro",
+                line: {
+                    color: "#2563eb",
+                    width: 3,
+                    shape: "spline",
+                    smoothing: 0.7
+                },
+                hovertemplate: "Year %{x}<br>Hydro: %{y}%<extra></extra>"
+            },
+
+            {
+                x: projection.years,
+                y: projection.solar,
+                type: "scatter",
+                mode: "lines",
+                name: "Solar",
+                line: {
+                    color: "#eab308",
+                    width: 3,
+                    shape: "spline",
+                    smoothing: 0.7
+                },
+                hovertemplate: "Year %{x}<br>Solar: %{y}%<extra></extra>"
+            },
+
+            {
+                x: projection.years,
+                y: projection.other,
+                type: "scatter",
+                mode: "lines",
+                name: "Other Sources",
+                line: {
+                    color: "#16a34a",
+                    width: 3,
+                    shape: "spline",
+                    smoothing: 0.7
+                },
+                hovertemplate: "Year %{x}<br>Other Sources: %{y}%<extra></extra>"
+            }
+
+        ];
+
+        Plotly.newPlot(
+            "analysis-energy-mix-chart",
+            traces,
+            {
+                margin: {
+                    t: 20,
+                    b: 55,
+                    l: 55,
+                    r: 20
+                },
+
+                xaxis: {
+                    title: "Year",
+                    tickmode: "linear",
+                    dtick: 2,
+                    tickfont: {
+                        size: 11
+                    },
+                    gridcolor: "#f1f5f9",
+                    zeroline: false
+                },
+
+                yaxis: {
+                    title: "Share (%)",
+                    range: [0, 70],
+                    ticksuffix: "%",
+                    dtick: 10,
+                    tickfont: {
+                        size: 11
+                    },
+                    gridcolor: "#e2e8f0",
+                    zeroline: false
+                },
+
+                legend: {
+                    orientation: "h",
+                    x: 0,
+                    y: 1.12,
+                    font: {
+                        size: 11
+                    }
+                },
+
+                hovermode: "x unified",
+
+                paper_bgcolor: "transparent",
+                plot_bgcolor: "transparent",
+
+                font: {
+                    family: "Inter, sans-serif",
+                    color: "#475569"
+                }
+            },
+            {
+                responsive: true,
+                displayModeBar: false
+            }
+        );
+
+    }
+
+
+    /* =====================================================
        TECHNOLOGY TABLE
     ===================================================== */
 
@@ -1125,22 +1265,26 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
                     <div class="analysis-panel-heading">
 
                         <div>
-                            <h3>Key Observations</h3>
+                            <h3>Projected Energy Mix (2026–2040)</h3>
 
                             <p>
-                                Insights generated from the loaded datasets.
+                                Illustrative scenario showing a gradual shift
+                                in the national energy mix.
                             </p>
                         </div>
 
                     </div>
 
-                    <ul class="analysis-insights-list">
+                    <div
+                        id="analysis-energy-mix-chart"
+                        class="analysis-chart"
+                        style="height:360px;"
+                    ></div>
 
-                        ${buildInsights(data, kpis).map(function (insight) {
-                            return `<li>${escapeHTML(insight)}</li>`;
-                        }).join("")}
-
-                    </ul>
+                    <p class="analysis-table-note">
+                        Illustrative scenario only. These values are not
+                        measured data or official government forecasts.
+                    </p>
 
                 </section>
 
@@ -1150,6 +1294,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         renderDonutChart(data);
         renderTechnologyChart(data);
+        renderEnergyMixChart();
 
     }
 
