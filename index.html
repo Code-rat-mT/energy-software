@@ -1,64 +1,359 @@
+
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Zambia Electrification Monitoring System</title>
-  <link rel="stylesheet" href="css/styles.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Zambia Electrification Monitoring System</title>
+
+    <link rel="stylesheet" href="css/styles.css">
 </head>
+
 <body>
-  <div id="app">
 
-    <!-- ===== Toolbar ===== -->
-    <div class="toolbar">
-      <label class="btn btn-primary" for="csv-upload">
-      </label>
-      <input type="file" accept=".csv" hidden> <!--id="csv-upload"-->
+<div id="app">
 
-      <button  class="btn btn-secondary"></button> <!--id="refresh-btn"-->
-      <button  class="btn btn-dark"></button> <!--id="detach-btn"-->
+    <!-- ======================================
+         MINISTRY HEADER AND MAIN NAVIGATION
+    ======================================= -->
 
-      <span id="status-label" class="status-label">
-      </span>
+    <header class="government-header" id="government-header">
+
+        <div class="header-main">
+
+            <!-- Ministry logo -->
+
+            <div class="header-logo">
+                <img
+                    src="assets/ministry-logo.png"
+                    alt="Ministry of Electricity Logo"
+                    class="ministry-logo"
+                >
+            </div>
+
+            <!-- Ministry title -->
+
+            <div class="header-text">
+                <h1>MINISTRY OF ELECTRICITY</h1>
+            </div>
+
+            <!-- Main navigation -->
+
+            <nav class="tab-bar" id="tab-bar">
+
+                <div class="nav-government-title">
+                    REPUBLIC OF ZAMBIA
+                </div>
+
+                <button class="tab-btn" data-path="/home">
+                    Home
+                </button>
+
+                <button class="tab-btn active" data-path="/">
+                    Overview
+                </button>
+
+                <button class="tab-btn" data-path="/map">
+                    Performance
+                </button>
+
+                <button class="tab-btn" data-path="/projects">
+                    Power Plants
+                </button>
+
+                <button class="tab-btn" data-path="/partners">
+                    Projects
+                </button>
+
+                <button class="tab-btn" data-path="/analysis">
+                    Analysis
+                </button>
+
+            </nav>
+
+        </div>
+
+    </header>
+
+
+    <!-- ======================================
+         APPLICATION LAYOUT
+    ======================================= -->
+
+    <div class="app-layout">
+
+        <!-- Sidebar -->
+
+        <aside class="sidebar">
+
+            <div class="sidebar-heading">
+                MENU
+            </div>
+
+            <nav class="sidebar-menu">
+
+                <button class="sidebar-btn" data-section="summary">
+                    <span class="sidebar-icon">▤</span>
+                    <span>Summary</span>
+                </button>
+
+                <button class="sidebar-btn" data-section="statistics">
+                    <span class="sidebar-icon">▥</span>
+                    <span>Statistics</span>
+                </button>
+
+                <button class="sidebar-btn" data-section="geography">
+                    <span class="sidebar-icon">◎</span>
+                    <span>Geographical View</span>
+                </button>
+
+                <button class="sidebar-btn" data-section="infrastructure">
+                    <span class="sidebar-icon">▦</span>
+                    <span>Infrastructure</span>
+                </button>
+
+                <button class="sidebar-btn" data-section="projects">
+                    <span class="sidebar-icon">▧</span>
+                    <span>Project Tracking</span>
+                </button>
+
+                <button class="sidebar-btn" data-section="targets">
+                    <span class="sidebar-icon">◉</span>
+                    <span>2030 Targets</span>
+                </button>
+
+            </nav>
+
+            <div class="sidebar-footer">
+                <span>REPUBLIC OF ZAMBIA</span>
+                <small>Ministry of Electricity</small>
+            </div>
+
+        </aside>
+
+
+        <!-- ======================================
+             DYNAMIC DASHBOARD CONTENT
+        ======================================= -->
+
+        <main id="page-content">
+
+            <!-- Home page template -->
+
+            <section id="home-page-content" class="home-page" hidden>
+
+                <div class="home-welcome">
+
+
+                    <p class="home-intro">
+                        The Ministry of Electricity provides strategic
+                        leadership and oversight of Zambia's electricity
+                        sector, supporting the development of reliable,
+                        accessible and sustainable electricity
+                        infrastructure across the country.
+                    </p>
+
+                    <p class="home-description">
+                        This dashboard provides a central platform for
+                        monitoring electrification progress, electricity
+                        infrastructure, power generation projects and
+                        progress towards national electrification targets.
+                    </p>
+
+                </div>
+
+
+                <div class="home-section-heading">
+
+                    <h3>Dashboard Overview</h3>
+
+                    <p>
+                        Explore the key areas of electricity sector monitoring.
+                    </p>
+
+                </div>
+
+
+                <div class="home-cards">
+
+                    <article class="home-card">
+
+                        <div class="home-card-icon">
+                            <span>⚡</span>
+                        </div>
+
+                        <h4>Electricity Access</h4>
+
+                        <p>
+                            Monitor electrification progress and access
+                            to electricity across different parts of Zambia.
+                        </p>
+
+                    </article>
+
+
+                    <article class="home-card">
+
+                        <div class="home-card-icon">
+                            <span>🏭</span>
+                        </div>
+
+                        <h4>Power Infrastructure</h4>
+
+                        <p>
+                            Explore power plants and other important
+                            electricity infrastructure across the country.
+                        </p>
+
+                    </article>
+
+
+                    <article class="home-card">
+
+                        <div class="home-card-icon">
+                            <span>📊</span>
+                        </div>
+
+                        <h4>Project Monitoring</h4>
+
+                        <p>
+                            Track electricity development projects and
+                            monitor implementation progress.
+                        </p>
+
+                    </article>
+
+
+                    <article class="home-card">
+
+                        <div class="home-card-icon">
+                            <span>🎯</span>
+                        </div>
+
+                        <h4>National Targets</h4>
+
+                        <p>
+                            Follow progress towards national
+                            electrification goals and the 2030 targets.
+                        </p>
+
+                    </article>
+
+                </div>
+
+
+                <div class="home-footer">
+
+                    <div>
+
+                        <span class="home-footer-label">
+                            ELECTRICITY SECTOR
+                        </span>
+
+                        <h3>Powering Zambia's Development</h3>
+
+                        <p>
+                            Supporting informed decision-making through
+                            accessible electricity sector information
+                            and monitoring.
+                        </p>
+
+                    </div>
+
+                    <div class="home-footer-symbol">
+                        Z
+                    </div>
+
+                </div>
+
+            </section>
+
+        </main>
+
     </div>
 
-    <!-- ===== Tab bar ===== -->
-    <nav class="tab-bar" id="tab-bar">
-      <button class="tab-btn active" data-path="/">Overview</button>
-      <button class="tab-btn" data-path="/map">Performance</button>
-      <button class="tab-btn" data-path="/projects">Power Plants</button>
-      <button class="tab-btn" data-path="/partners">Projects</button>
-    </nav>
+</div>
 
-    <!-- ===== Page content ===== -->
-    <main id="page-content"></main>
 
-  </div>
+<!-- ======================================
+     VENDOR LIBRARIES
+======================================= -->
 
-  <!-- ===== Vendor libraries ===== -->
-  <script src="vendor/plotly-2.35.2.min.js"></script>
-  <script src="vendor/papaparse.min.js"></script>
-  <script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/plotly-2.35.2.min.js"></script>
+<script src="vendor/papaparse.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
 
-  <!-- ===== Data files (MUST be before app.js) ===== -->
-  <script src="data/zambia_geojson.js"></script>
-  <script src="data/autoload.js"></script>
-  <script src="js/auto_data.js"></script>
 
-  <!-- ===== App shell ===== -->
-  <script src="js/app.js"></script>
+<!-- ======================================
+     DATA FILES
+======================================= -->
 
-  <!-- ===== Tab modules ===== -->
-  <script src="js/tabs/overview.js"></script>
-  <script src="js/tabs/map.js"></script>
-  <script src="js/tabs/power_plants.js"></script>
-  <script src="js/tabs/partners.js"></script>
+<script src="data/zambia_geojson.js"></script>
+<script src="data/autoload.js"></script>
+<script src="js/auto_data.js"></script>
 
-  <!-- ===== Boot ===== -->
-  <script>
-    window.addEventListener('DOMContentLoaded', function () {
-      window.ZambiaApp.boot();
+
+<!-- ======================================
+     APPLICATION JAVASCRIPT
+======================================= -->
+
+<script src="js/app.js"></script>
+
+<script src="js/tabs/overview.js"></script>
+<script src="js/tabs/map.js"></script>
+<script src="js/tabs/power_plants.js"></script>
+<script src="js/tabs/partners.js"></script>
+
+
+<!-- ======================================
+     APPLICATION STARTUP
+======================================= -->
+
+<script>
+
+window.addEventListener('DOMContentLoaded', function () {
+
+    if (
+        window.ZambiaApp &&
+        typeof window.ZambiaApp.boot === 'function'
+    ) {
+        window.ZambiaApp.boot();
+    } else {
+        console.error(
+            'ZambiaApp could not be initialized. Check js/app.js.'
+        );
+    }
+
+});
+
+
+/* ======================================
+   SHRINKING HEADER ON SCROLL
+======================================= */
+
+window.addEventListener('DOMContentLoaded', function () {
+
+    const header = document.getElementById('government-header');
+
+    if (!header) return;
+
+    function updateHeader() {
+
+        header.classList.toggle('scrolled', window.scrollY > 50);
+
+    }
+
+    window.addEventListener('scroll', updateHeader, {
+        passive: true
     });
-  </script>
+
+    updateHeader();
+
+});
+
+</script>
+
 </body>
 </html>
