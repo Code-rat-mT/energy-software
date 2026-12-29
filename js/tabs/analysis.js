@@ -1,3 +1,4 @@
+
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
@@ -93,13 +94,11 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         return String(value ?? "").trim();
     }
 
-
     function normalizeHeader(value) {
         return clean(value)
             .toLowerCase()
             .replace(/[^a-z0-9]/g, "");
     }
-
 
     function escapeHTML(value) {
         return String(value ?? "").replace(/[&<>"']/g, function (char) {
@@ -112,7 +111,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
             }[char];
         });
     }
-
 
     function number(value) {
 
@@ -150,13 +148,11 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         return match ? Number(match[0]) || 0 : 0;
     }
 
-
     function formatMW(value) {
         return number(value).toLocaleString("en-US", {
             maximumFractionDigits: 2
         }) + " MW";
     }
-
 
     function findValue(row, aliases) {
 
@@ -345,7 +341,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         return await response.arrayBuffer();
     }
 
-
     async function loadExcel(path, forcedStatus) {
 
         if (!window.XLSX) {
@@ -376,7 +371,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         return normalizeRecords(rows, forcedStatus);
     }
 
-
     async function loadCSV(path) {
 
         if (!window.Papa) {
@@ -400,7 +394,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         return normalizeRecords(parsed.data || []);
     }
-
 
     async function loadFirstAvailable(paths, forcedStatus, csvFallback) {
 
@@ -440,8 +433,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     /* =====================================================
        LOAD ALL ANALYSIS DATA
-
-       Independent of the Power Plants tab.
     ===================================================== */
 
     async function loadAnalysisData() {
@@ -589,7 +580,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     }
 
-
     function buildTechnologyTotals(records) {
 
         const totals = {};
@@ -606,7 +596,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         return totals;
     }
-
 
     function buildKPIs(data) {
 
@@ -881,8 +870,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
                 line: {
                     color: "#2563eb",
                     width: 3,
-                    shape: "spline",
-                    smoothing: 0.7
+                    shape: "linear"
                 },
                 hovertemplate: "Year %{x}<br>Hydro: %{y}%<extra></extra>"
             },
@@ -896,8 +884,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
                 line: {
                     color: "#eab308",
                     width: 3,
-                    shape: "spline",
-                    smoothing: 0.7
+                    shape: "linear"
                 },
                 hovertemplate: "Year %{x}<br>Solar: %{y}%<extra></extra>"
             },
@@ -911,8 +898,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
                 line: {
                     color: "#16a34a",
                     width: 3,
-                    shape: "spline",
-                    smoothing: 0.7
+                    shape: "linear"
                 },
                 hovertemplate: "Year %{x}<br>Other Sources: %{y}%<extra></extra>"
             }
@@ -1046,89 +1032,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
             </div>
         `;
-
-    }
-
-
-    /* =====================================================
-       INSIGHTS
-    ===================================================== */
-
-    function buildInsights(data, kpis) {
-
-        const technologyTotals = buildTechnologyTotals(data.completed);
-
-        const leadingTechnology = TECHNOLOGIES.reduce(
-            function (leading, technology) {
-
-                return technologyTotals[technology] >
-                    technologyTotals[leading]
-                        ? technology
-                        : leading;
-
-            },
-            TECHNOLOGIES[0]
-        );
-
-        const insights = [];
-
-        if (kpis.operational > 0) {
-
-            insights.push(
-                "Operational capacity currently stands at " +
-                formatMW(kpis.operational) +
-                ", across " + kpis.plantCount +
-                " completed facilities."
-            );
-
-            insights.push(
-                leadingTechnology +
-                " is the largest contributor to operational capacity."
-            );
-
-            insights.push(
-                "Solar contributes " +
-                kpis.solarShare.toFixed(1) +
-                "% of operational capacity."
-            );
-
-        } else {
-
-            insights.push(
-                "No completed generation capacity was identified in the loaded register."
-            );
-
-        }
-
-        if (kpis.pipeline > 0) {
-
-            insights.push(
-                "The development pipeline contains " +
-                formatMW(kpis.pipeline) +
-                " of potential additional capacity."
-            );
-
-        }
-
-        if (kpis.constructionCount > 0) {
-
-            insights.push(
-                data.construction.length +
-                " projects are recorded as under construction."
-            );
-
-        }
-
-        if (kpis.plannedCount > 0) {
-
-            insights.push(
-                data.planned.length +
-                " projects are recorded in the planned or feasibility pipeline."
-            );
-
-        }
-
-        return insights;
 
     }
 
@@ -1323,7 +1226,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         `;
 
     }
-
 
     function renderError(container, error) {
 
