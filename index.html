@@ -1,3 +1,4 @@
+```html
 <!DOCTYPE html>
 <html lang="en">
 
@@ -94,19 +95,34 @@
             <nav class="sidebar-menu">
 
                 <!-- Links to Analysis tab (/analysis) -->
-                <button class="sidebar-btn" data-section="statistics" data-target-path="/analysis">
+
+                <button
+                    class="sidebar-btn"
+                    data-section="statistics"
+                    data-target-path="/analysis"
+                >
                     <span class="sidebar-icon">▥</span>
                     <span>Statistics</span>
                 </button>
 
                 <!-- Links to Overview tab (/) -->
-                <button class="sidebar-btn" data-section="infrastructure" data-target-path="/">
+
+                <button
+                    class="sidebar-btn"
+                    data-section="infrastructure"
+                    data-target-path="/"
+                >
                     <span class="sidebar-icon">▦</span>
                     <span>Infrastructure</span>
                 </button>
 
                 <!-- Links to Power Plants tab (/projects) -->
-                <button class="sidebar-btn" data-section="projects" data-target-path="/projects">
+
+                <button
+                    class="sidebar-btn"
+                    data-section="projects"
+                    data-target-path="/projects"
+                >
                     <span class="sidebar-icon">▧</span>
                     <span>Project Tracking</span>
                 </button>
@@ -137,7 +153,6 @@
             <section id="home-page-content" class="home-page" hidden>
 
                 <div class="home-welcome">
-
 
                     <p class="home-intro">
                         The Ministry of Electricity provides strategic
@@ -297,6 +312,7 @@
 <script src="js/tabs/map.js"></script>
 <script src="js/tabs/power_plants.js"></script>
 <script src="js/tabs/partners.js"></script>
+<script src="js/tabs/analysis.js"></script>
 
 
 <!-- ======================================
@@ -352,22 +368,36 @@ window.addEventListener('DOMContentLoaded', function () {
 
 window.addEventListener('DOMContentLoaded', function () {
 
-    const sidebarButtons = document.querySelectorAll('.sidebar-btn[data-target-path]');
+    const sidebarButtons = document.querySelectorAll(
+        '.sidebar-btn[data-target-path]'
+    );
 
     sidebarButtons.forEach(function (btn) {
+
         btn.addEventListener('click', function () {
+
             const targetPath = btn.getAttribute('data-target-path');
-            const matchingTab = document.querySelector(`.tab-btn[data-path="${targetPath}"]`);
+
+            const matchingTab = document.querySelector(
+                `.tab-btn[data-path="${targetPath}"]`
+            );
 
             if (matchingTab) {
+
                 matchingTab.click();
 
-                document.querySelectorAll('.sidebar-btn').forEach(function (b) {
-                    b.classList.remove('active');
-                });
+                document.querySelectorAll('.sidebar-btn').forEach(
+                    function (b) {
+                        b.classList.remove('active');
+                    }
+                );
+
                 btn.classList.add('active');
+
             }
+
         });
+
     });
 
 });
@@ -376,3 +406,4 @@ window.addEventListener('DOMContentLoaded', function () {
 
 </body>
 </html>
+```
