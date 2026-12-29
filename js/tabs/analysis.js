@@ -1,21 +1,31 @@
 
-/* ==========================================================================
-   ZAMBIA ELECTRIFICATION MONITORING SYSTEM
-   ANALYSIS TAB — analysis.js
-   Uses shared data from power_plants.js
-   ========================================================================== */
+window.ZambiaApp = window.ZambiaApp || {};
+window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
 (function () {
-    'use strict';
 
-    window.ZambiaApp = window.ZambiaApp || {};
-    window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
+    "use strict";
 
-    /* ---------------------------------------------------------
-       TECHNOLOGY CONFIGURATION
-    --------------------------------------------------------- */
+    /* =====================================================
+       CONFIGURATION
+    ===================================================== */
 
-    var TECH_CATEGORIES = [
+    const FILES = {
+        generation: [
+            "data/ministry_electricity_generation_register.xlsx",
+            "data/ministry_electricity_generation_register.csv"
+        ],
+
+        construction: [
+            "data/pipeline_projects_underconstruction.xlsx"
+        ],
+
+        feasibility: [
+            "data/pipeline_projects_fsbly.xlsx"
+        ]
+    };
+
+    const TECHNOLOGIES = [
         "Hydro",
         "Solar",
         "Coal",
@@ -24,780 +34,1231 @@
         "Other"
     ];
 
-    var TECH_COLORS = {
-        "Hydro": "#2563eb",
-        "Solar": "#f59e0b",
-        "Coal": "#475569",
-        "HFO": "#c2410c",
-        "Diesel": "#9333ea",
-        "Other": "#10b981"
-    };
-
-    var STATUS_CATEGORIES = [
+    const STATUSES = [
         "Completed",
         "Under Construction",
         "Planned"
     ];
 
-    var STATUS_COLORS = {
-        "Completed": "#10b981",
-        "Under Construction": "#f59e0b",
-        "Planned": "#94a3b8"
+    const COLORS = {
+        Hydro: "#2563eb",
+        Solar: "#f59e0b",
+        Coal: "#475569",
+        HFO: "#c2410c",
+        Diesel: "#9333ea",
+        Other: "#10b981"
     };
 
+    const STATUS_COLORS = {
+        "Completed": "#16a34a",
+        "Under Construction": "#f59e0b",
+        "Planned": "#64748b"
+    };
 
-    /* ---------------------------------------------------------
+    let cachedData = null;
+    let loadingPromise = null;
+
+
+    /* =====================================================
        GENERAL HELPERS
-    --------------------------------------------------------- */
+    ===================================================== */
 
-    function number(value) {
-        var n = Number(value);
-        return isFinite(n) ? n : 0;
+    function clean(value) {
+        return String(value ?? "").trim();
     }
 
-    function formatMW(value) {
-        return number(value).toLocaleString("en-US", {
-            minimumFractionDigits: 1,
-            maximumFractionDigits: 1
-        });
+
+    function normalizeHeader(value) {
+        return clean(value)
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
     }
+
 
     function escapeHTML(value) {
-        return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+        return String(value ?? "").replace(/[&<>"']/g, function (char) {
             return {
                 "&": "&amp;",
                 "<": "&lt;",
                 ">": "&gt;",
                 '"': "&quot;",
                 "'": "&#39;"
-            }[c];
+            }[char];
         });
     }
 
-    function getType(plant) {
-        var raw = String(plant["Type"] || "Other").trim().toLowerCase();
 
-        if (raw === "hydro") return "Hydro";
-        if (raw === "solar") return "Solar";
-        if (raw === "coal") return "Coal";
-        if (raw === "hfo") return "HFO";
-        if (raw === "diesel") return "Diesel";
+    function number(value) {
+
+        if (typeof value === "number") {
+            return Number.isFinite(value) ? value : 0;
+        }
+
+        let text = clean(value);
+
+        if (!text) return 0;
+
+        text = text.replace(/,/g, "");
+
+        // Handles expressions such as 2x135 or 100 + 50.
+        const expression = text
+            .replace(/[xX×]/g, "*")
+            .replace(/MW/gi, "")
+            .trim();
+
+        if (/^[\d.\s+*()-]+$/.test(expression)) {
+            try {
+                const result = Function(
+                    '"use strict"; return (' + expression + ')'
+                )();
+
+                if (Number.isFinite(result) && result >= 0) {
+                    return result;
+                }
+            } catch (error) {
+                // Continue to ordinary numeric extraction.
+            }
+        }
+
+        const match = text.match(/[\d.]+/);
+
+        return match ? Number(match[0]) || 0 : 0;
+    }
+
+
+    function formatMW(value) {
+        return number(value).toLocaleString("en-US", {
+            maximumFractionDigits: 2
+        }) + " MW";
+    }
+
+
+    function findValue(row, aliases) {
+
+        const keys = Object.keys(row);
+
+        for (const alias of aliases) {
+
+            const target = normalizeHeader(alias);
+
+            const key = keys.find(function (candidate) {
+                return normalizeHeader(candidate) === target;
+            });
+
+            if (key !== undefined && clean(row[key]) !== "") {
+                return row[key];
+            }
+        }
+
+        return "";
+    }
+
+
+    /* =====================================================
+       TECHNOLOGY CLASSIFICATION
+    ===================================================== */
+
+    function getTechnology(value, plantName) {
+
+        const text = (
+            clean(value) + " " + clean(plantName)
+        ).toLowerCase();
+
+        if (/hydro|hydroelectric|hydropower/.test(text)) {
+            return "Hydro";
+        }
+
+        if (/solar|photovoltaic|pv/.test(text)) {
+            return "Solar";
+        }
+
+        if (/coal/.test(text)) {
+            return "Coal";
+        }
+
+        if (/hfo|heavy fuel|fuel oil/.test(text)) {
+            return "HFO";
+        }
+
+        if (/diesel|genset/.test(text)) {
+            return "Diesel";
+        }
 
         return "Other";
     }
 
-    function getCapacity(plant) {
-        return number(plant["Capacity (MW)"]);
-    }
 
+    /* =====================================================
+       STATUS CLASSIFICATION
+    ===================================================== */
 
-    /* ---------------------------------------------------------
-       DATA COLLECTION
+    function getStatus(value, forcedStatus) {
 
-       Completed plants come from the main register.
-
-       Pipeline datasets are taken from their dedicated shared
-       state arrays when available, otherwise from the main
-       register's status values.
-    --------------------------------------------------------- */
-
-    function getAnalysisData(state) {
-
-        var plants = Array.isArray(state.powerPlantsDf)
-            ? state.powerPlantsDf
-            : [];
-
-        var completed = plants.filter(function (p) {
-            return p["Status"] === "Completed";
-        });
-
-        var underConstruction =
-            Array.isArray(state.underConstructionProjectsDf) &&
-            state.underConstructionProjectsDf.length > 0
-                ? state.underConstructionProjectsDf.slice()
-                : plants.filter(function (p) {
-                    return p["Status"] === "Under Construction";
-                });
-
-        var planned =
-            Array.isArray(state.feasibilityProjectsDf) &&
-            state.feasibilityProjectsDf.length > 0
-                ? state.feasibilityProjectsDf.slice()
-                : plants.filter(function (p) {
-                    return p["Status"] === "Planned";
-                });
-
-        return {
-            completed: completed,
-            underConstruction: underConstruction,
-            planned: planned
-        };
-    }
-
-
-    /* ---------------------------------------------------------
-       CALCULATE TECHNOLOGY TOTALS
-    --------------------------------------------------------- */
-
-    function buildTechnologyTotals(data) {
-
-        var totals = {};
-
-        TECH_CATEGORIES.forEach(function (tech) {
-            totals[tech] = {
-                completed: 0,
-                underConstruction: 0,
-                planned: 0,
-                total: 0
-            };
-        });
-
-        function addPlants(plants, statusKey) {
-
-            plants.forEach(function (plant) {
-
-                var tech = getType(plant);
-                var capacity = getCapacity(plant);
-
-                totals[tech][statusKey] += capacity;
-                totals[tech].total += capacity;
-
-            });
+        if (forcedStatus) {
+            return forcedStatus;
         }
 
-        addPlants(data.completed, "completed");
-        addPlants(data.underConstruction, "underConstruction");
-        addPlants(data.planned, "planned");
+        const text = clean(value).toLowerCase();
+
+        if (
+            /under construction|construction|ongoing|in progress/.test(text)
+        ) {
+            return "Under Construction";
+        }
+
+        if (
+            /planned|proposed|feasibility|pipeline|not started/.test(text)
+        ) {
+            return "Planned";
+        }
+
+        if (
+            /complete|operational|commissioned|commissioning|existing/.test(text)
+        ) {
+            return "Completed";
+        }
+
+        return "Completed";
+    }
+
+
+    /* =====================================================
+       NORMALISE EXCEL RECORDS
+    ===================================================== */
+
+    function normalizeRecords(rows, forcedStatus) {
+
+        return rows.map(function (row) {
+
+            const name = findValue(row, [
+                "Plant Name",
+                "Project Name",
+                "Name",
+                "Power Plant",
+                "Facility Name",
+                "Station Name"
+            ]);
+
+            const owner = findValue(row, [
+                "Owner",
+                "Developer",
+                "Project Owner",
+                "Company",
+                "Implementing Agency"
+            ]);
+
+            const rawTechnology = findValue(row, [
+                "Type",
+                "Technology",
+                "Generation Type",
+                "Source",
+                "Fuel Type",
+                "Plant Type"
+            ]);
+
+            const rawCapacity = findValue(row, [
+                "Capacity (MW)",
+                "Capacity MW",
+                "Installed Capacity (MW)",
+                "Installed Capacity",
+                "Generation Capacity",
+                "Capacity",
+                "MW"
+            ]);
+
+            const province = findValue(row, [
+                "Province",
+                "Location Province"
+            ]);
+
+            const district = findValue(row, [
+                "District",
+                "Location District"
+            ]);
+
+            const rawStatus = findValue(row, [
+                "Status",
+                "Project Status",
+                "Implementation Status",
+                "Development Status"
+            ]);
+
+            return {
+                name: clean(name) || "Unnamed project",
+                owner: clean(owner) || "Not specified",
+                technology: getTechnology(rawTechnology, name),
+                capacity: number(rawCapacity),
+                province: clean(province) || "Not specified",
+                district: clean(district) || "Not specified",
+                status: getStatus(rawStatus, forcedStatus),
+                rawStatus: clean(rawStatus)
+            };
+
+        }).filter(function (record) {
+            return record.capacity > 0;
+        });
+
+    }
+
+
+    /* =====================================================
+       FILE LOADING
+    ===================================================== */
+
+    async function fetchWorkbook(path) {
+
+        const response = await fetch(path, {
+            cache: "no-cache"
+        });
+
+        if (!response.ok) {
+            throw new Error(
+                "Could not load " + path + " (" + response.status + ")"
+            );
+        }
+
+        return await response.arrayBuffer();
+    }
+
+
+    async function loadExcel(path, forcedStatus) {
+
+        if (!window.XLSX) {
+            throw new Error(
+                "SheetJS is not loaded. Check xlsx.full.min.js in index.html."
+            );
+        }
+
+        const buffer = await fetchWorkbook(path);
+
+        const workbook = XLSX.read(buffer, {
+            type: "array"
+        });
+
+        const sheetName = workbook.SheetNames[0];
+
+        if (!sheetName) {
+            throw new Error("No worksheet found in " + path);
+        }
+
+        const worksheet = workbook.Sheets[sheetName];
+
+        const rows = XLSX.utils.sheet_to_json(worksheet, {
+            defval: "",
+            raw: false
+        });
+
+        return normalizeRecords(rows, forcedStatus);
+    }
+
+
+    async function loadCSV(path) {
+
+        if (!window.Papa) {
+            throw new Error("PapaParse is not loaded.");
+        }
+
+        const response = await fetch(path, {
+            cache: "no-cache"
+        });
+
+        if (!response.ok) {
+            throw new Error("Could not load " + path);
+        }
+
+        const csvText = await response.text();
+
+        const parsed = Papa.parse(csvText, {
+            header: true,
+            skipEmptyLines: true
+        });
+
+        return normalizeRecords(parsed.data || []);
+    }
+
+
+    async function loadFirstAvailable(paths, forcedStatus, csvFallback) {
+
+        let lastError = null;
+
+        for (const path of paths) {
+
+            try {
+
+                if (path.toLowerCase().endsWith(".csv")) {
+                    return await loadCSV(path);
+                }
+
+                return await loadExcel(path, forcedStatus);
+
+            } catch (error) {
+
+                lastError = error;
+
+            }
+
+        }
+
+        // Optional CSV fallback for the generation register.
+        if (csvFallback) {
+
+            try {
+                return await loadCSV(csvFallback);
+            } catch (error) {
+                lastError = error;
+            }
+
+        }
+
+        throw lastError || new Error("No data file could be loaded.");
+    }
+
+
+    /* =====================================================
+       LOAD ALL ANALYSIS DATA
+
+       Independent of the Power Plants tab.
+    ===================================================== */
+
+    async function loadAnalysisData() {
+
+        const results = await Promise.allSettled([
+
+            loadFirstAvailable(
+                FILES.generation,
+                null,
+                "data/ministry_electricity_generation_register.csv"
+            ),
+
+            loadFirstAvailable(
+                FILES.construction,
+                "Under Construction"
+            ),
+
+            loadFirstAvailable(
+                FILES.feasibility,
+                "Planned"
+            )
+
+        ]);
+
+        const generation = results[0];
+        const construction = results[1];
+        const feasibility = results[2];
+
+        const errors = [];
+
+        if (generation.status === "rejected") {
+            errors.push("Generation register: " + generation.reason.message);
+        }
+
+        if (construction.status === "rejected") {
+            errors.push("Under-construction projects: " + construction.reason.message);
+        }
+
+        if (feasibility.status === "rejected") {
+            errors.push("Feasibility projects: " + feasibility.reason.message);
+        }
+
+        if (generation.status === "rejected") {
+            throw new Error(errors.join("\n"));
+        }
+
+        const mainRegister = generation.value;
+
+        // Prefer dedicated pipeline files when they contain records.
+        // Otherwise, use the corresponding statuses from the main register.
+        const constructionRecords =
+            construction.status === "fulfilled" &&
+            construction.value.length > 0
+                ? construction.value
+                : mainRegister.filter(function (record) {
+                    return record.status === "Under Construction";
+                });
+
+        const feasibilityRecords =
+            feasibility.status === "fulfilled" &&
+            feasibility.value.length > 0
+                ? feasibility.value
+                : mainRegister.filter(function (record) {
+                    return record.status === "Planned";
+                });
+
+        const completedRecords = mainRegister.filter(function (record) {
+            return record.status === "Completed";
+        });
+
+        const data = {
+            completed: completedRecords,
+            construction: constructionRecords,
+            planned: feasibilityRecords,
+            warnings: errors.filter(function (message) {
+                return !message.startsWith("Generation register:");
+            })
+        };
+
+        // Populate shared state when available, without depending on it.
+        if (window.ZambiaApp && window.ZambiaApp.State) {
+
+            window.ZambiaApp.State.powerPlantsDf = mainRegister.map(
+                function (record) {
+                    return {
+                        "Plant Name": record.name,
+                        "Owner": record.owner,
+                        "Type": record.technology,
+                        "Capacity (MW)": record.capacity,
+                        "Province": record.province,
+                        "District": record.district,
+                        "Status": record.status,
+                        "Raw Status": record.rawStatus
+                    };
+                }
+            );
+
+            window.ZambiaApp.State.underConstructionProjectsDf =
+                constructionRecords;
+
+            window.ZambiaApp.State.feasibilityProjectsDf =
+                feasibilityRecords;
+        }
+
+        return data;
+    }
+
+
+    function ensureDataLoaded() {
+
+        if (cachedData) {
+            return Promise.resolve(cachedData);
+        }
+
+        if (!loadingPromise) {
+
+            loadingPromise = loadAnalysisData()
+                .then(function (data) {
+
+                    cachedData = data;
+
+                    return data;
+
+                })
+                .catch(function (error) {
+
+                    loadingPromise = null;
+
+                    throw error;
+
+                });
+
+        }
+
+        return loadingPromise;
+    }
+
+
+    /* =====================================================
+       CALCULATIONS
+    ===================================================== */
+
+    function sumCapacity(records) {
+
+        return records.reduce(function (total, record) {
+            return total + record.capacity;
+        }, 0);
+
+    }
+
+
+    function buildTechnologyTotals(records) {
+
+        const totals = {};
+
+        TECHNOLOGIES.forEach(function (technology) {
+            totals[technology] = 0;
+        });
+
+        records.forEach(function (record) {
+
+            totals[record.technology] += record.capacity;
+
+        });
 
         return totals;
     }
 
 
-    /* ---------------------------------------------------------
-       CALCULATE KPI VALUES
-    --------------------------------------------------------- */
-
     function buildKPIs(data) {
 
-        var operationalCapacity = data.completed.reduce(function (sum, p) {
-            return sum + getCapacity(p);
-        }, 0);
+        const operational = sumCapacity(data.completed);
+        const construction = sumCapacity(data.construction);
+        const planned = sumCapacity(data.planned);
 
-        var constructionCapacity = data.underConstruction.reduce(function (sum, p) {
-            return sum + getCapacity(p);
-        }, 0);
+        const totalPipeline = construction + planned;
 
-        var plannedCapacity = data.planned.reduce(function (sum, p) {
-            return sum + getCapacity(p);
-        }, 0);
+        const totalPotential = operational + totalPipeline;
 
-        var totalPipeline = constructionCapacity + plannedCapacity;
+        const solarCapacity =
+            buildTechnologyTotals(data.completed).Solar;
 
-        var solarCapacity = data.completed
-            .filter(function (p) {
-                return getType(p) === "Solar";
-            })
-            .reduce(function (sum, p) {
-                return sum + getCapacity(p);
-            }, 0);
-
-        var hydroCapacity = data.completed
-            .filter(function (p) {
-                return getType(p) === "Hydro";
-            })
-            .reduce(function (sum, p) {
-                return sum + getCapacity(p);
-            }, 0);
-
-        var solarShare = operationalCapacity > 0
-            ? solarCapacity / operationalCapacity * 100
-            : 0;
-
-        var hydroShare = operationalCapacity > 0
-            ? hydroCapacity / operationalCapacity * 100
+        const solarShare = operational > 0
+            ? (solarCapacity / operational) * 100
             : 0;
 
         return {
-            operationalCapacity: operationalCapacity,
-            constructionCapacity: constructionCapacity,
-            plannedCapacity: plannedCapacity,
-            totalPipeline: totalPipeline,
-            operationalCount: data.completed.length,
-            constructionCount: data.underConstruction.length,
+            operational: operational,
+            construction: construction,
+            planned: planned,
+            pipeline: totalPipeline,
+            totalPotential: totalPotential,
+            plantCount: data.completed.length,
+            constructionCount: data.construction.length,
             plannedCount: data.planned.length,
-            solarShare: solarShare,
-            hydroShare: hydroShare
+            solarShare: solarShare
         };
     }
 
 
-    /* ---------------------------------------------------------
-       CHART 1 — OPERATIONAL GENERATION MIX
-    --------------------------------------------------------- */
+    /* =====================================================
+       KPI CARDS
+    ===================================================== */
 
-    function renderDonutChart(totals) {
+    function renderKPIs(kpis) {
 
-        var values = TECH_CATEGORIES.map(function (tech) {
-            return totals[tech].completed;
+        const cards = [
+
+            {
+                label: "Operational Capacity",
+                value: formatMW(kpis.operational),
+                description: kpis.plantCount + " completed facilities",
+                icon: "⚡"
+            },
+
+            {
+                label: "Under Construction",
+                value: formatMW(kpis.construction),
+                description: kpis.constructionCount + " projects",
+                icon: "🏗"
+            },
+
+            {
+                label: "Planned Capacity",
+                value: formatMW(kpis.planned),
+                description: kpis.plannedCount + " planned projects",
+                icon: "📋"
+            },
+
+            {
+                label: "Total Pipeline",
+                value: formatMW(kpis.pipeline),
+                description: "Construction and planned capacity",
+                icon: "📈"
+            }
+
+        ];
+
+        return cards.map(function (card) {
+
+            return `
+                <article class="analysis-kpi-card">
+
+                    <div class="analysis-kpi-top">
+                        <span class="analysis-kpi-label">
+                            ${card.label}
+                        </span>
+
+                        <span class="analysis-kpi-icon">
+                            ${card.icon}
+                        </span>
+                    </div>
+
+                    <div class="analysis-kpi-value">
+                        ${card.value}
+                    </div>
+
+                    <div class="analysis-kpi-description">
+                        ${card.description}
+                    </div>
+
+                </article>
+            `;
+
+        }).join("");
+
+    }
+
+
+    /* =====================================================
+       DONUT CHART
+    ===================================================== */
+
+    function renderDonutChart(data) {
+
+        const totals = buildTechnologyTotals(data.completed);
+
+        const labels = TECHNOLOGIES.filter(function (technology) {
+            return totals[technology] > 0;
         });
 
-        var labels = TECH_CATEGORIES.filter(function (tech) {
-            return totals[tech].completed > 0;
+        const values = labels.map(function (technology) {
+            return totals[technology];
         });
 
-        var filteredValues = labels.map(function (tech) {
-            return totals[tech].completed;
-        });
-
-        var colors = labels.map(function (tech) {
-            return TECH_COLORS[tech];
-        });
-
-        var div = document.getElementById("analysis-donut-chart");
-
-        if (!div || typeof Plotly === "undefined") return;
-
-        if (filteredValues.length === 0) {
-            div.innerHTML =
+        if (!labels.length) {
+            document.getElementById("analysis-donut").innerHTML =
                 '<div class="analysis-no-chart-data">No operational capacity data available.</div>';
             return;
         }
 
-        Plotly.newPlot(div, [{
-            type: "pie",
-            labels: labels,
-            values: filteredValues,
-            hole: 0.58,
-            sort: false,
-            marker: {
-                colors: colors,
-                line: {
-                    color: "#ffffff",
-                    width: 2
-                }
-            },
-            textinfo: "label+percent",
-            hovertemplate:
-                "<b>%{label}</b><br>" +
-                "%{value:,.1f} MW<br>" +
-                "%{percent}<extra></extra>"
-        }], {
-            margin: {
-                t: 15,
-                b: 15,
-                l: 15,
-                r: 15
-            },
-            showlegend: true,
-            legend: {
-                orientation: "h",
-                x: 0.5,
-                xanchor: "center",
-                y: -0.08,
-                font: {
-                    size: 11
-                }
-            },
-            paper_bgcolor: "rgba(0,0,0,0)",
-            plot_bgcolor: "rgba(0,0,0,0)",
-            font: {
-                family: "Inter, Arial, sans-serif",
-                color: "#475569"
-            }
-        }, {
-            responsive: true,
-            displaylogo: false
-        });
-    }
-
-
-    /* ---------------------------------------------------------
-       CHART 2 — CAPACITY BY TECHNOLOGY AND PROJECT STATUS
-    --------------------------------------------------------- */
-
-    function renderTechnologyChart(totals) {
-
-        var div = document.getElementById("analysis-technology-chart");
-
-        if (!div || typeof Plotly === "undefined") return;
-
-        var traces = STATUS_CATEGORIES.map(function (status) {
-
-            var key = status === "Completed"
-                ? "completed"
-                : status === "Under Construction"
-                    ? "underConstruction"
-                    : "planned";
-
-            return {
-                type: "bar",
-                name: status,
-                x: TECH_CATEGORIES,
-                y: TECH_CATEGORIES.map(function (tech) {
-                    return totals[tech][key];
-                }),
+        Plotly.newPlot(
+            "analysis-donut",
+            [{
+                type: "pie",
+                hole: 0.65,
+                labels: labels,
+                values: values,
                 marker: {
-                    color: STATUS_COLORS[status]
+                    colors: labels.map(function (technology) {
+                        return COLORS[technology];
+                    })
                 },
-                hovertemplate:
-                    "<b>%{x}</b><br>" +
-                    status + ": %{y:,.1f} MW" +
-                    "<extra></extra>"
-            };
-        });
-
-        Plotly.newPlot(div, traces, {
-            barmode: "group",
-            margin: {
-                t: 15,
-                b: 55,
-                l: 60,
-                r: 15
-            },
-            xaxis: {
-                title: "",
-                tickfont: {
-                    size: 11
+                textinfo: "label+percent",
+                hovertemplate: "%{label}<br>%{value:,.2f} MW<extra></extra>"
+            }],
+            {
+                margin: {
+                    t: 15,
+                    b: 15,
+                    l: 15,
+                    r: 15
+                },
+                showlegend: true,
+                legend: {
+                    orientation: "h",
+                    y: -0.12
+                },
+                paper_bgcolor: "transparent",
+                plot_bgcolor: "transparent",
+                font: {
+                    family: "Inter, sans-serif",
+                    color: "#475569"
                 }
             },
-            yaxis: {
-                title: "Capacity (MW)",
-                rangemode: "tozero",
-                gridcolor: "#e2e8f0",
-                zerolinecolor: "#cbd5e1"
-            },
-            legend: {
-                orientation: "h",
-                x: 0.5,
-                xanchor: "center",
-                y: 1.12
-            },
-            paper_bgcolor: "rgba(0,0,0,0)",
-            plot_bgcolor: "rgba(0,0,0,0)",
-            font: {
-                family: "Inter, Arial, sans-serif",
-                color: "#475569"
+            {
+                responsive: true,
+                displayModeBar: false
             }
-        }, {
-            responsive: true,
-            displaylogo: false
-        });
+        );
+
     }
 
 
-    /* ---------------------------------------------------------
-       TABLE — TECHNOLOGY CAPACITY BREAKDOWN
-    --------------------------------------------------------- */
+    /* =====================================================
+       TECHNOLOGY / STATUS CHART
+    ===================================================== */
 
-    function renderTechnologyTable(totals) {
+    function renderTechnologyChart(data) {
 
-        var rows = TECH_CATEGORIES.map(function (tech) {
+        const completed = buildTechnologyTotals(data.completed);
+        const construction = buildTechnologyTotals(data.construction);
+        const planned = buildTechnologyTotals(data.planned);
 
-            var t = totals[tech];
+        const traces = [
 
-            if (t.total === 0) return "";
+            {
+                name: "Completed",
+                x: TECHNOLOGIES,
+                y: TECHNOLOGIES.map(function (technology) {
+                    return completed[technology];
+                }),
+                type: "bar",
+                marker: {
+                    color: STATUS_COLORS.Completed
+                }
+            },
+
+            {
+                name: "Under Construction",
+                x: TECHNOLOGIES,
+                y: TECHNOLOGIES.map(function (technology) {
+                    return construction[technology];
+                }),
+                type: "bar",
+                marker: {
+                    color: STATUS_COLORS["Under Construction"]
+                }
+            },
+
+            {
+                name: "Planned",
+                x: TECHNOLOGIES,
+                y: TECHNOLOGIES.map(function (technology) {
+                    return planned[technology];
+                }),
+                type: "bar",
+                marker: {
+                    color: STATUS_COLORS.Planned
+                }
+            }
+
+        ];
+
+        Plotly.newPlot(
+            "analysis-technology-chart",
+            traces,
+            {
+                barmode: "group",
+                margin: {
+                    t: 15,
+                    b: 50,
+                    l: 65,
+                    r: 15
+                },
+                xaxis: {
+                    title: "",
+                    fixedrange: false
+                },
+                yaxis: {
+                    title: "Capacity (MW)",
+                    rangemode: "tozero"
+                },
+                legend: {
+                    orientation: "h",
+                    y: 1.12
+                },
+                paper_bgcolor: "transparent",
+                plot_bgcolor: "transparent",
+                font: {
+                    family: "Inter, sans-serif",
+                    color: "#475569"
+                }
+            },
+            {
+                responsive: true,
+                displayModeBar: false
+            }
+        );
+
+    }
+
+
+    /* =====================================================
+       TECHNOLOGY TABLE
+    ===================================================== */
+
+    function renderTechnologyTable(data) {
+
+        const completed = buildTechnologyTotals(data.completed);
+        const construction = buildTechnologyTotals(data.construction);
+        const planned = buildTechnologyTotals(data.planned);
+
+        const rows = TECHNOLOGIES.map(function (technology) {
+
+            const total =
+                completed[technology] +
+                construction[technology] +
+                planned[technology];
 
             return `
                 <tr>
+
                     <td>
-                        <span class="analysis-tech-dot"
-                              style="background:${TECH_COLORS[tech]}"></span>
-                        <strong>${tech}</strong>
+                        <span
+                            class="analysis-tech-dot"
+                            style="background:${COLORS[technology]}"
+                        ></span>
+
+                        ${technology}
                     </td>
 
-                    <td>${formatMW(t.completed)}</td>
-                    <td>${formatMW(t.underConstruction)}</td>
-                    <td>${formatMW(t.planned)}</td>
-                    <td><strong>${formatMW(t.total)}</strong></td>
+                    <td>${formatMW(completed[technology])}</td>
+
+                    <td>${formatMW(construction[technology])}</td>
+
+                    <td>${formatMW(planned[technology])}</td>
+
+                    <td><strong>${formatMW(total)}</strong></td>
+
                 </tr>
             `;
+
         }).join("");
-
-        var grandTotals = {
-            completed: 0,
-            underConstruction: 0,
-            planned: 0,
-            total: 0
-        };
-
-        TECH_CATEGORIES.forEach(function (tech) {
-            grandTotals.completed += totals[tech].completed;
-            grandTotals.underConstruction += totals[tech].underConstruction;
-            grandTotals.planned += totals[tech].planned;
-            grandTotals.total += totals[tech].total;
-        });
 
         return `
             <div class="analysis-table-wrapper">
+
                 <table class="analysis-table">
 
                     <thead>
                         <tr>
                             <th>Technology</th>
-                            <th>Operational (MW)</th>
-                            <th>Under Construction (MW)</th>
-                            <th>Planned (MW)</th>
-                            <th>Total Potential (MW)</th>
+                            <th>Operational</th>
+                            <th>Under Construction</th>
+                            <th>Planned</th>
+                            <th>Total Potential</th>
                         </tr>
                     </thead>
 
                     <tbody>
-                        ${rows || `
-                            <tr>
-                                <td colspan="5" class="analysis-empty-cell">
-                                    No capacity records available.
-                                </td>
-                            </tr>
-                        `}
+                        ${rows}
                     </tbody>
 
-                    <tfoot>
-                        <tr>
-                            <td>All Technologies</td>
-                            <td>${formatMW(grandTotals.completed)}</td>
-                            <td>${formatMW(grandTotals.underConstruction)}</td>
-                            <td>${formatMW(grandTotals.planned)}</td>
-                            <td>${formatMW(grandTotals.total)}</td>
-                        </tr>
-                    </tfoot>
-
                 </table>
+
             </div>
         `;
+
     }
 
 
-    /* ---------------------------------------------------------
-       AUTOMATIC INSIGHTS
-    --------------------------------------------------------- */
+    /* =====================================================
+       INSIGHTS
+    ===================================================== */
 
-    function buildInsights(data, kpis, totals) {
+    function buildInsights(data, kpis) {
 
-        var insights = [];
+        const technologyTotals = buildTechnologyTotals(data.completed);
 
-        if (kpis.operationalCapacity > 0) {
+        const leadingTechnology = TECHNOLOGIES.reduce(
+            function (leading, technology) {
+
+                return technologyTotals[technology] >
+                    technologyTotals[leading]
+                        ? technology
+                        : leading;
+
+            },
+            TECHNOLOGIES[0]
+        );
+
+        const insights = [];
+
+        if (kpis.operational > 0) {
 
             insights.push(
-                "The operational generation register contains " +
-                formatMW(kpis.operationalCapacity) +
-                " MW across " + kpis.operationalCount +
-                " completed plants."
+                "Operational capacity currently stands at " +
+                formatMW(kpis.operational) +
+                ", across " + kpis.plantCount +
+                " completed facilities."
             );
 
-            if (kpis.hydroShare >= 50) {
-                insights.push(
-                    "Hydropower accounts for " +
-                    kpis.hydroShare.toFixed(1) +
-                    "% of recorded operational capacity."
-                );
-            }
-
-            if (kpis.solarShare > 0) {
-                insights.push(
-                    "Solar accounts for " +
-                    kpis.solarShare.toFixed(1) +
-                    "% of recorded operational capacity."
-                );
-            }
-
-        } else {
-
             insights.push(
-                "No completed plant capacity is currently available in the register."
+                leadingTechnology +
+                " is the largest contributor to operational capacity."
             );
-        }
-
-        if (kpis.totalPipeline > 0) {
 
             insights.push(
-                "The recorded development pipeline contains " +
-                formatMW(kpis.totalPipeline) +
-                " MW: " +
-                formatMW(kpis.constructionCapacity) +
-                " MW under construction and " +
-                formatMW(kpis.plannedCapacity) +
-                " MW in feasibility or planned projects."
+                "Solar contributes " +
+                kpis.solarShare.toFixed(1) +
+                "% of operational capacity."
             );
 
         } else {
 
             insights.push(
-                "No separate pipeline capacity is currently recorded."
+                "No completed generation capacity was identified in the loaded register."
             );
+
         }
 
-        var largestTech = TECH_CATEGORIES.reduce(function (best, tech) {
-            return totals[tech].completed > totals[best].completed
-                ? tech
-                : best;
-        }, TECH_CATEGORIES[0]);
+        if (kpis.pipeline > 0) {
 
-        if (totals[largestTech].completed > 0) {
             insights.push(
-                largestTech +
-                " is the largest technology category in the operational register."
+                "The development pipeline contains " +
+                formatMW(kpis.pipeline) +
+                " of potential additional capacity."
             );
+
+        }
+
+        if (kpis.constructionCount > 0) {
+
+            insights.push(
+                data.construction.length +
+                " projects are recorded as under construction."
+            );
+
+        }
+
+        if (kpis.plannedCount > 0) {
+
+            insights.push(
+                data.planned.length +
+                " projects are recorded in the planned or feasibility pipeline."
+            );
+
         }
 
         return insights;
+
     }
 
 
-    /* ---------------------------------------------------------
-       MAIN RENDER FUNCTION
-    --------------------------------------------------------- */
+    /* =====================================================
+       MAIN DASHBOARD
+    ===================================================== */
 
-    window.ZambiaApp.Tabs.analysis = {
+    function renderDashboard(container, data) {
 
-        render: function (container, state) {
+        const kpis = buildKPIs(data);
 
-            if (!container || !state) return;
+        container.innerHTML = `
 
-            var plants = Array.isArray(state.powerPlantsDf)
-                ? state.powerPlantsDf
-                : [];
+            <section class="analysis-dashboard">
 
-            /* No plant data available yet */
+                <div class="analysis-heading">
 
-            if (plants.length === 0) {
+                    <div>
+                        <span class="analysis-eyebrow">
+                            ELECTRICITY SECTOR
+                        </span>
 
-                container.innerHTML = `
-                    <section class="analysis-dashboard">
+                        <h2>Generation Analysis</h2>
 
-                        <div class="analysis-heading">
-                            <div>
-                                <div class="analysis-eyebrow">ENERGY SECTOR</div>
-                                <h2>Generation Analysis</h2>
-                                <p>
-                                    Analysis of Zambia's operational generation
-                                    capacity and project development pipeline.
-                                </p>
-                            </div>
-                        </div>
-
-                        <div class="analysis-empty-state">
-                            <div class="analysis-empty-icon">📊</div>
-                            <h3>Generation data not yet available</h3>
-                            <p>
-                                Open the Power Plants tab to load the Ministry
-                                generation register and project pipeline.
-                                Once loaded, return here to view the analysis.
-                            </p>
-                            <button id="analysis-open-plants">
-                                Open Power Plants
-                            </button>
-                        </div>
-
-                    </section>
-                `;
-
-                var openBtn = document.getElementById("analysis-open-plants");
-
-                if (openBtn) {
-                    openBtn.addEventListener("click", function () {
-                        window.ZambiaApp.navigate("/projects");
-                    });
-                }
-
-                return;
-            }
-
-
-            /* Prepare analysis */
-
-            var data = getAnalysisData(state);
-            var totals = buildTechnologyTotals(data);
-            var kpis = buildKPIs(data);
-            var insights = buildInsights(data, kpis, totals);
-
-
-            /* Render dashboard */
-
-            container.innerHTML = `
-
-                <section class="analysis-dashboard">
-
-                    <!-- PAGE HEADER -->
-
-                    <div class="analysis-heading">
-                        <div>
-                            <div class="analysis-eyebrow">
-                                ENERGY SECTOR
-                            </div>
-
-                            <h2>Generation Analysis</h2>
-
-                            <p>
-                                An overview of operational generation capacity,
-                                technology composition and the development pipeline.
-                            </p>
-                        </div>
-
-                        <div class="analysis-data-status">
-                            <span class="analysis-status-dot"></span>
-                            Ministry Generation Register
-                        </div>
+                        <p>
+                            Overview of operational generation capacity
+                            and the electricity project development pipeline.
+                        </p>
                     </div>
 
-
-                    <!-- KPI CARDS -->
-
-                    <div class="analysis-kpi-grid">
-
-                        <div class="analysis-kpi-card">
-                            <div class="analysis-kpi-label">
-                                Operational Capacity
-                            </div>
-
-                            <div class="analysis-kpi-value">
-                                ${formatMW(kpis.operationalCapacity)}
-                                <span>MW</span>
-                            </div>
-
-                            <div class="analysis-kpi-description">
-                                ${kpis.operationalCount} completed plants
-                            </div>
-                        </div>
-
-
-                        <div class="analysis-kpi-card">
-                            <div class="analysis-kpi-label">
-                                Under Construction
-                            </div>
-
-                            <div class="analysis-kpi-value">
-                                ${formatMW(kpis.constructionCapacity)}
-                                <span>MW</span>
-                            </div>
-
-                            <div class="analysis-kpi-description">
-                                ${kpis.constructionCount} projects
-                            </div>
-                        </div>
-
-
-                        <div class="analysis-kpi-card">
-                            <div class="analysis-kpi-label">
-                                Planned Capacity
-                            </div>
-
-                            <div class="analysis-kpi-value">
-                                ${formatMW(kpis.plannedCapacity)}
-                                <span>MW</span>
-                            </div>
-
-                            <div class="analysis-kpi-description">
-                                ${kpis.plannedCount} feasibility projects
-                            </div>
-                        </div>
-
-
-                        <div class="analysis-kpi-card">
-                            <div class="analysis-kpi-label">
-                                Solar Share
-                            </div>
-
-                            <div class="analysis-kpi-value">
-                                ${kpis.solarShare.toFixed(1)}
-                                <span>%</span>
-                            </div>
-
-                            <div class="analysis-kpi-description">
-                                Of operational capacity
-                            </div>
-                        </div>
-
+                    <div class="analysis-data-status">
+                        <span class="analysis-status-dot"></span>
+                        Data loaded
                     </div>
 
-
-                    <!-- CHARTS -->
-
-                    <div class="analysis-chart-grid">
-
-                        <div class="analysis-panel">
-                            <div class="analysis-panel-heading">
-                                <h3>Operational Generation Mix</h3>
-                                <p>
-                                    Technology share of completed plant capacity
-                                </p>
-                            </div>
-
-                            <div id="analysis-donut-chart"
-                                 class="analysis-chart"></div>
-                        </div>
+                </div>
 
 
-                        <div class="analysis-panel">
-                            <div class="analysis-panel-heading">
-                                <h3>Capacity by Technology &amp; Status</h3>
-                                <p>
-                                    Comparison of operational and pipeline capacity
-                                </p>
-                            </div>
-
-                            <div id="analysis-technology-chart"
-                                 class="analysis-chart"></div>
-                        </div>
-
-                    </div>
-
-
-                    <!-- CAPACITY TABLE -->
-
-                    <div class="analysis-panel analysis-table-panel">
-
-                        <div class="analysis-panel-heading">
-                            <h3>Technology Capacity Breakdown</h3>
-                            <p>
-                                Capacity recorded across the three project stages
-                            </p>
-                        </div>
-
-                        ${renderTechnologyTable(totals)}
-
-                        <div class="analysis-table-note">
-                            Total potential includes operational, under-construction
-                            and planned capacity. It is not equivalent to installed
-                            or currently available generation capacity.
-                        </div>
-
-                    </div>
-
-
-                    <!-- INSIGHTS -->
-
-                    <div class="analysis-panel analysis-insights-panel">
-
-                        <div class="analysis-panel-heading">
-                            <h3>Key Observations</h3>
-                            <p>
-                                Automatically generated from the current register
-                            </p>
-                        </div>
-
-                        <ul class="analysis-insights-list">
-                            ${insights.map(function (item) {
-                                return "<li>" + escapeHTML(item) + "</li>";
+                ${data.warnings.length ? `
+                    <div class="analysis-warning">
+                        <strong>Data loading notice</strong>
+                        <ul>
+                            ${data.warnings.map(function (warning) {
+                                return `<li>${escapeHTML(warning)}</li>`;
                             }).join("")}
                         </ul>
+                    </div>
+                ` : ""}
+
+
+                <div class="analysis-kpi-grid">
+
+                    ${renderKPIs(kpis)}
+
+                </div>
+
+
+                <div class="analysis-chart-grid">
+
+                    <section class="analysis-panel">
+
+                        <div class="analysis-panel-heading">
+
+                            <div>
+                                <h3>Operational Generation Mix</h3>
+
+                                <p>
+                                    Distribution of completed generation capacity.
+                                </p>
+                            </div>
+
+                        </div>
+
+                        <div
+                            id="analysis-donut"
+                            class="analysis-chart"
+                        ></div>
+
+                    </section>
+
+
+                    <section class="analysis-panel">
+
+                        <div class="analysis-panel-heading">
+
+                            <div>
+                                <h3>Capacity by Technology</h3>
+
+                                <p>
+                                    Comparison across project implementation stages.
+                                </p>
+                            </div>
+
+                        </div>
+
+                        <div
+                            id="analysis-technology-chart"
+                            class="analysis-chart"
+                        ></div>
+
+                    </section>
+
+                </div>
+
+
+                <section class="analysis-panel analysis-table-panel">
+
+                    <div class="analysis-panel-heading">
+
+                        <div>
+                            <h3>Technology Capacity Breakdown</h3>
+
+                            <p>
+                                Generation capacity by technology and project status.
+                            </p>
+                        </div>
 
                     </div>
 
+                    ${renderTechnologyTable(data)}
+
+                    <p class="analysis-table-note">
+                        Total potential capacity combines operational,
+                        under-construction and planned capacity. It is not
+                        equivalent to currently available generation.
+                    </p>
+
                 </section>
-            `;
 
 
-            /* Render charts after HTML has been inserted */
+                <section class="analysis-panel analysis-insights-panel">
 
-            if (typeof Plotly !== "undefined") {
-                renderDonutChart(totals);
-                renderTechnologyChart(totals);
-            } else {
-                console.warn("[analysis] Plotly is not loaded.");
-            }
+                    <div class="analysis-panel-heading">
+
+                        <div>
+                            <h3>Key Observations</h3>
+
+                            <p>
+                                Insights generated from the loaded datasets.
+                            </p>
+                        </div>
+
+                    </div>
+
+                    <ul class="analysis-insights-list">
+
+                        ${buildInsights(data, kpis).map(function (insight) {
+                            return `<li>${escapeHTML(insight)}</li>`;
+                        }).join("")}
+
+                    </ul>
+
+                </section>
+
+            </section>
+
+        `;
+
+        renderDonutChart(data);
+        renderTechnologyChart(data);
+
+    }
+
+
+    /* =====================================================
+       LOADING AND ERROR STATES
+    ===================================================== */
+
+    function renderLoading(container) {
+
+        container.innerHTML = `
+
+            <section class="analysis-empty-state">
+
+                <div class="analysis-loading-icon">↻</div>
+
+                <h2>Loading Analysis</h2>
+
+                <p>
+                    Retrieving the generation register and project pipeline
+                    datasets. This may take a moment.
+                </p>
+
+            </section>
+
+        `;
+
+    }
+
+
+    function renderError(container, error) {
+
+        container.innerHTML = `
+
+            <section class="analysis-empty-state">
+
+                <div class="analysis-error-icon">!</div>
+
+                <h2>Unable to Load Analysis Data</h2>
+
+                <p>
+                    The analysis dashboard could not retrieve its data files.
+                </p>
+
+                <pre class="analysis-error-message">${
+                    escapeHTML(error.message)
+                }</pre>
+
+                <button
+                    class="analysis-retry-btn"
+                    id="analysis-retry-btn"
+                >
+                    Retry Loading
+                </button>
+
+            </section>
+
+        `;
+
+        const retryButton = document.getElementById("analysis-retry-btn");
+
+        if (retryButton) {
+
+            retryButton.addEventListener("click", function () {
+
+                cachedData = null;
+                loadingPromise = null;
+
+                render(container, window.ZambiaApp.State);
+
+            });
 
         }
 
+    }
+
+
+    /* =====================================================
+       TAB REGISTRATION
+    ===================================================== */
+
+    function render(container, state) {
+
+        renderLoading(container);
+
+        ensureDataLoaded()
+            .then(function (data) {
+
+                renderDashboard(container, data);
+
+            })
+            .catch(function (error) {
+
+                console.error(
+                    "Analysis data loading failed:",
+                    error
+                );
+
+                renderError(container, error);
+
+            });
+
+    }
+
+
+    window.ZambiaApp.Tabs.analysis = {
+        render: render,
+        ensureDataLoaded: ensureDataLoaded
     };
+
 
 })();
