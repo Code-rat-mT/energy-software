@@ -1,4 +1,3 @@
-
 /* =========================================================
    Zambia Electrification Monitoring System — App Shell
    No Python, no server. Everything runs in the browser.
@@ -30,6 +29,7 @@ window.ZambiaApp.routes = {
   '/map':       'map',
   '/projects':  'power_plants',
   '/partners':  'partners',
+  '/analysis':  'analysis',
 };
 
 /* ---------- Sample dataset (placeholder until real CSV is loaded) ---------- */

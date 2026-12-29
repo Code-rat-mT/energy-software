@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 
@@ -94,17 +93,20 @@
 
             <nav class="sidebar-menu">
 
-                <button class="sidebar-btn" data-section="statistics">
+                <!-- Links to Analysis tab (/analysis) -->
+                <button class="sidebar-btn" data-section="statistics" data-target-path="/analysis">
                     <span class="sidebar-icon">▥</span>
                     <span>Statistics</span>
                 </button>
 
-                <button class="sidebar-btn" data-section="infrastructure">
+                <!-- Links to Overview tab (/) -->
+                <button class="sidebar-btn" data-section="infrastructure" data-target-path="/">
                     <span class="sidebar-icon">▦</span>
                     <span>Infrastructure</span>
                 </button>
 
-                <button class="sidebar-btn" data-section="projects">
+                <!-- Links to Power Plants tab (/projects) -->
+                <button class="sidebar-btn" data-section="projects" data-target-path="/projects">
                     <span class="sidebar-icon">▧</span>
                     <span>Project Tracking</span>
                 </button>
@@ -340,6 +342,33 @@ window.addEventListener('DOMContentLoaded', function () {
     });
 
     updateHeader();
+
+});
+
+
+/* ======================================
+   SIDEBAR TO TOP TAB NAVIGATION
+======================================= */
+
+window.addEventListener('DOMContentLoaded', function () {
+
+    const sidebarButtons = document.querySelectorAll('.sidebar-btn[data-target-path]');
+
+    sidebarButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const targetPath = btn.getAttribute('data-target-path');
+            const matchingTab = document.querySelector(`.tab-btn[data-path="${targetPath}"]`);
+
+            if (matchingTab) {
+                matchingTab.click();
+
+                document.querySelectorAll('.sidebar-btn').forEach(function (b) {
+                    b.classList.remove('active');
+                });
+                btn.classList.add('active');
+            }
+        });
+    });
 
 });
 
