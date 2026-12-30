@@ -1,3 +1,4 @@
+
 window.ZambiaApp = window.ZambiaApp || {};
 
 (function () {
@@ -116,7 +117,6 @@ window.ZambiaApp = window.ZambiaApp || {};
         const copy = { ...project };
 
         const name = getName(copy);
-
         const explicitStage = clean(copy["Workflow Stage"]);
 
         const rawStage =
@@ -129,7 +129,6 @@ window.ZambiaApp = window.ZambiaApp || {};
         copy["Plant Name"] = name;
         copy["Capacity (MW)"] = getCapacity(copy);
 
-        // Honour an explicit valid workflow stage; otherwise infer it.
         copy["Workflow Stage"] = STAGES.includes(explicitStage)
             ? explicitStage
             : inferStage(rawStage);
@@ -141,8 +140,6 @@ window.ZambiaApp = window.ZambiaApp || {};
         copy.Province = clean(copy.Province);
         copy.District = clean(copy.District);
 
-        // Keep descriptive status text (e.g. construction progress notes)
-        // separate from the workflow stage.
         const note = clean(copy["Status Note"]);
         const fallbackStatus = clean(copy.Status);
 
@@ -159,32 +156,113 @@ window.ZambiaApp = window.ZambiaApp || {};
     }
 
     /* =========================================
+       ORDERING HELPERS
+    ========================================= */
+
+    function getStageIndex(projectId, stage) {
+        let index = 0;
+
+        for (const project of projects) {
+            if (project["Workflow Stage"] !== stage) continue;
+
+            if (project["Project ID"] === projectId) {
+                return index;
+            }
+
+            index++;
+        }
+
+        return -1;
+    }
+
+    function removeProjectFromArray(project) {
+        const index = projects.findIndex(
+            item => item["Project ID"] === project["Project ID"]
+        );
+
+        if (index !== -1) {
+            projects.splice(index, 1);
+        }
+
+        return index;
+    }
+
+    function insertProjectAtStagePosition(project, stage, position) {
+        project["Workflow Stage"] = stage;
+
+        let stageIndex = 0;
+        let insertAt = projects.length;
+
+        for (let i = 0; i < projects.length; i++) {
+            if (projects[i]["Workflow Stage"] !== stage) continue;
+
+            if (stageIndex === position) {
+                insertAt = i;
+                break;
+            }
+
+            stageIndex++;
+        }
+
+        projects.splice(insertAt, 0, project);
+    }
+
+    /* =========================================
        STORAGE
     ========================================= */
 
     function loadStorage() {
         try {
-            const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) return;
 
+            const saved = JSON.parse(raw);
             if (!saved) return;
 
-            activity = Array.isArray(saved.activity) ? saved.activity : [];
+            activity = Array.isArray(saved.activity)
+                ? saved.activity
+                : [];
 
             const savedProjects = Array.isArray(saved.projects)
                 ? saved.projects
                 : [];
 
-            savedProjects.forEach(savedProject => {
-                const existing = projects.find(
-                    p => p["Project ID"] === savedProject["Project ID"]
-                );
+            const currentById = new Map(
+                projects.map(project => [
+                    project["Project ID"],
+                    project
+                ])
+            );
 
-                if (existing) {
-                    Object.assign(existing, savedProject);
+            const reordered = [];
+            const usedIds = new Set();
+
+            savedProjects.forEach(savedProject => {
+                const id = savedProject["Project ID"];
+                const existing = currentById.get(id);
+
+                if (!existing) return;
+
+                Object.assign(existing, savedProject);
+
+                reordered.push(existing);
+                usedIds.add(id);
+            });
+
+            // Keep newly imported projects after the saved projects.
+            projects.forEach(project => {
+                if (!usedIds.has(project["Project ID"])) {
+                    reordered.push(project);
                 }
             });
+
+            projects = reordered;
+
         } catch (error) {
-            console.warn("Could not load power plant workflow data:", error);
+            console.warn(
+                "Could not load power plant workflow data:",
+                error
+            );
         }
     }
 
@@ -199,7 +277,11 @@ window.ZambiaApp = window.ZambiaApp || {};
             );
         } catch (error) {
             console.error("Could not save workflow data:", error);
-            alert("Your browser could not save the changes. Check available storage.");
+
+            alert(
+                "Your browser could not save the changes. " +
+                "Check available storage."
+            );
         }
     }
 
@@ -232,7 +314,6 @@ window.ZambiaApp = window.ZambiaApp || {};
             if (merged.has(id)) {
                 const previous = merged.get(id);
 
-                // Preserve useful information from both registers.
                 Object.keys(project).forEach(field => {
                     if (
                         project[field] !== "" &&
@@ -244,6 +325,7 @@ window.ZambiaApp = window.ZambiaApp || {};
                 });
 
                 merged.set(id, previous);
+
             } else {
                 merged.set(id, project);
             }
@@ -251,7 +333,7 @@ window.ZambiaApp = window.ZambiaApp || {};
 
         projects = Array.from(merged.values());
 
-        // Restore stages changed by the user in previous sessions.
+        // Preserve changes made during the current session.
         projects.forEach(project => {
             if (existingOverrides.has(project["Project ID"])) {
                 project["Workflow Stage"] =
@@ -259,7 +341,9 @@ window.ZambiaApp = window.ZambiaApp || {};
             }
         });
 
+        // Restore saved stages, ordering and activity.
         loadStorage();
+
         notify();
     }
 
@@ -293,22 +377,30 @@ window.ZambiaApp = window.ZambiaApp || {};
 
         if (oldStage === newStage) return false;
 
+        // Record the project's exact position in its original stage.
+        const previousIndex = getStageIndex(projectId, oldStage);
+
         const change = {
             id: Date.now() + "-" + Math.random().toString(36).slice(2, 8),
             projectId,
             projectName: project["Plant Name"],
             from: oldStage,
             to: newStage,
+            previousIndex,
             timestamp: new Date().toISOString(),
             action: "Status changed",
             undone: false
         };
 
-        project["Workflow Stage"] = newStage;
+        // Remove it from its old position.
+        removeProjectFromArray(project);
 
-        // Keep the workflow status fields consistent without
-        // overwriting the descriptive Status Note.
+        // Update its stage.
+        project["Workflow Stage"] = newStage;
         project["Project Status"] = newStage;
+
+        // Append it to the bottom of the destination stage.
+        projects.push(project);
 
         activity.push(change);
 
@@ -325,13 +417,18 @@ window.ZambiaApp = window.ZambiaApp || {};
 
         if (!project) return false;
 
-        const currentIndex = STAGES.indexOf(project["Workflow Stage"]);
+        const currentIndex = STAGES.indexOf(
+            project["Workflow Stage"]
+        );
 
         if (currentIndex < 0 || currentIndex >= STAGES.length - 1) {
             return false;
         }
 
-        return moveToStage(projectId, STAGES[currentIndex + 1]);
+        return moveToStage(
+            projectId,
+            STAGES[currentIndex + 1]
+        );
     }
 
     /* =========================================
@@ -341,7 +438,10 @@ window.ZambiaApp = window.ZambiaApp || {};
     function undoLastChange() {
         const lastChange = [...activity]
             .reverse()
-            .find(item => item.action === "Status changed" && !item.undone);
+            .find(item =>
+                item.action === "Status changed" &&
+                !item.undone
+            );
 
         if (!lastChange) {
             alert("There are no changes available to undo.");
@@ -354,6 +454,7 @@ window.ZambiaApp = window.ZambiaApp || {};
 
         if (!project) return false;
 
+        // Confirm before removing capacity from the operational total.
         if (lastChange.to === "Commissioned") {
             const confirmed = confirm(
                 "This will reverse the commissioning of " +
@@ -364,8 +465,22 @@ window.ZambiaApp = window.ZambiaApp || {};
             if (!confirmed) return false;
         }
 
+        // Remove the project from its current stage position.
+        removeProjectFromArray(project);
+
+        // Restore its previous stage and position.
         project["Workflow Stage"] = lastChange.from;
         project["Project Status"] = lastChange.from;
+
+        const previousIndex = Number.isInteger(lastChange.previousIndex)
+            ? lastChange.previousIndex
+            : Number.MAX_SAFE_INTEGER;
+
+        insertProjectAtStagePosition(
+            project,
+            lastChange.from,
+            previousIndex
+        );
 
         lastChange.undone = true;
 
@@ -392,7 +507,9 @@ window.ZambiaApp = window.ZambiaApp || {};
 
     function getOperationalCapacity() {
         return projects
-            .filter(project => project["Workflow Stage"] === "Commissioned")
+            .filter(project =>
+                project["Workflow Stage"] === "Commissioned"
+            )
             .reduce((total, project) => {
                 return total + getCapacity(project);
             }, 0);
@@ -400,7 +517,9 @@ window.ZambiaApp = window.ZambiaApp || {};
 
     function getPipelineCapacity() {
         return projects
-            .filter(project => project["Workflow Stage"] !== "Commissioned")
+            .filter(project =>
+                project["Workflow Stage"] !== "Commissioned"
+            )
             .reduce((total, project) => {
                 return total + getCapacity(project);
             }, 0);
@@ -439,7 +558,9 @@ window.ZambiaApp = window.ZambiaApp || {};
         }
 
         return function unsubscribe() {
-            listeners = listeners.filter(item => item !== callback);
+            listeners = listeners.filter(
+                item => item !== callback
+            );
         };
     }
 

@@ -1,7 +1,10 @@
+
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
 (function () {
+  "use strict";
+
   var PROVINCES = [
     "Central", "Copperbelt", "Eastern", "Luapula", "Lusaka",
     "Muchinga", "Northern", "North-Western", "Southern", "Western"
@@ -798,6 +801,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     if (idx > 0) {
       var prev = STAGES[idx - 1];
+
       buttons.push(
         '<button class="zp-btn zp-btn-back" data-zp-move="' +
         escapeHtml(id) +
@@ -809,6 +813,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     if (idx >= 0 && idx < STAGES.length - 1) {
       var next = STAGES[idx + 1];
+
       buttons.push(
         '<button class="zp-btn zp-btn-forward" data-zp-move="' +
         escapeHtml(id) +
@@ -823,14 +828,15 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   function renderStageSection(stage, items) {
     var meta = STAGE_META[stage];
+
     var total = items.reduce(function (s, p) {
       return s + (Number(p["Capacity (MW)"]) || 0);
     }, 0);
 
-    items.sort(function (a, b) {
-      return (Number(b["Capacity (MW)"]) || 0) -
-        (Number(a["Capacity (MW)"]) || 0);
-    });
+    // IMPORTANT:
+    // Do not sort this array.
+    // The workflow module supplies the correct stage-entry order.
+    // Newly moved projects therefore remain at the bottom.
 
     var rows = "";
 
@@ -935,6 +941,22 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   function buildRegisterButton() {
     return "<button id='register-project-btn' class='zp-register-btn'>+ Register Project</button>";
+  }
+
+  // NEW: Build the undo button using the workflow activity log.
+  function buildUndoButton(workflow) {
+    var activity = workflow.getActivity();
+
+    var hasUndo = activity.some(function (item) {
+      return item.action === "Status changed" && !item.undone;
+    });
+
+    return "<button id='zp-undo-btn' class='zp-undo-btn'" +
+      (hasUndo ? "" : " disabled") +
+      " title='" + (hasUndo ? "Undo the most recent project status change" : "There are no changes to undo") +
+      "'>" +
+      "↶ Undo Last Change" +
+      "</button>";
   }
 
   function totalCapacityKpiCard(completedCap, completedCount, completedProvCount, showingPipeline) {
@@ -1432,6 +1454,28 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     });
   }
 
+  // NEW: Wire the undo button to the workflow module.
+  function wireUndoButton(container, state) {
+    var btn = container.querySelector("#zp-undo-btn");
+
+    if (!btn || btn.disabled) return;
+
+    btn.addEventListener("click", function () {
+      var wf = window.ZambiaApp.PowerPlantWorkflow;
+
+      if (!wf || typeof wf.undoLastChange !== "function") {
+        alert("The workflow undo function is unavailable.");
+        return;
+      }
+
+      var success = wf.undoLastChange();
+
+      if (success) {
+        rerender(container, state);
+      }
+    });
+  }
+
   function openRegisterModal(container, state) {
     var existing = document.getElementById("zp-register-modal");
     if (existing) existing.remove();
@@ -1527,10 +1571,12 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         errorEl.textContent = "Project name is required.";
         return;
       }
+
       if (!isFinite(mw) || mw <= 0) {
         errorEl.textContent = "Capacity must be a positive number.";
         return;
       }
+
       if (!category) {
         errorEl.textContent = "Please choose a category.";
         return;
@@ -1564,6 +1610,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   function wireRegisterButton(container, state) {
     var btn = container.querySelector("#register-project-btn");
+
     if (btn) {
       btn.addEventListener("click", function () {
         openRegisterModal(container, state);
@@ -1663,6 +1710,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           "<h3 class='zp-title'>" +
             (showingPipeline ? "Power Plant Pipeline" : "Power Plants by Province") +
           "</h3>" +
+          buildUndoButton(wf) +
           buildRegisterButton() +
           buildOpenMapButton() +
           "<div class='zp-upload-slot'>" +
@@ -1736,6 +1784,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
 
     wireStageButtons(container, state);
+    wireUndoButton(container, state);
     wireUpload(container, state);
     wireMapButton(container);
     wireRegisterButton(container, state);
