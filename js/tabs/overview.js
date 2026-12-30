@@ -325,8 +325,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
     });
 
-    var statusMsg = "✅ Loaded " + sites.length + " sites from " + filename +
-      " (" + duplicatesRemoved + " duplicates removed).";
+    var statusMsg = "Loaded Successfully"
     return { sites: sites, msg: statusMsg };
   }
 
