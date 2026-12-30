@@ -246,17 +246,16 @@ window.ZambiaApp.navigate = function (path) {
 };
 
 window.ZambiaApp.currentPath = function () {
+    var hash = window.location.hash;
 
-  var hash = window.location.hash || '#/';
+    if (!hash || hash === '#' || hash === '#/') {
+        return '/home';
+    }
 
-  hash = hash.slice(1);
+    hash = hash.slice(1);
 
-  if (!hash || hash === '/') return '/';
-
-  return hash;
-
+    return window.ZambiaApp.routes[hash] ? hash : '/home';
 };
-
 window.ZambiaApp.onHashChange = function () {
 
   var path = window.ZambiaApp.currentPath();

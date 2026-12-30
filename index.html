@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 
@@ -46,11 +47,11 @@
                     REPUBLIC OF ZAMBIA
                 </div>
 
-                <button class="tab-btn" data-path="/home">
+                <button class="tab-btn active" data-path="/home">
                     Home
                 </button>
 
-                <button class="tab-btn active" data-path="/">
+                <button class="tab-btn" data-path="/">
                     Overview
                 </button>
 
@@ -342,9 +343,7 @@ window.addEventListener('DOMContentLoaded', function () {
     if (!header) return;
 
     function updateHeader() {
-
         header.classList.toggle('scrolled', window.scrollY > 50);
-
     }
 
     window.addEventListener('scroll', updateHeader, {
