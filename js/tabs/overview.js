@@ -33,6 +33,11 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     "power_plants_coordinates.csv"
   ];
 
+  var REGISTER_FILE_CANDIDATES = [
+    { url: "data/ministry_electricity_generation_register.xlsx", isCsv: false },
+    { url: "data/ministry_electricity_generation_register.csv", isCsv: true }
+  ];
+
   var POWER_STATIONS = [
     // ---------- Hydro (15) ----------
     { name: "Kafue Gorge", owner: "ZESCO", type: "Hydro", mw: 990.0, province: "Lusaka", lat: -15.78, lon: 28.42, status: "Completed" },
@@ -320,11 +325,16 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
     });
 
-    var statusMsg = "Load Successful";
+    var statusMsg = "✅ Loaded " + sites.length + " sites from " + filename +
+      " (" + duplicatesRemoved + " duplicates removed).";
     return { sites: sites, msg: statusMsg };
   }
 
-  
+  // ═══════════════════════════════════════════════════════════════════════
+  // parse_uploaded_spreadsheet
+  // Mirrors the Python signature: `contents` is a Data-URL string
+  // ("data:...;base64,...."). Returns { sites, msg }.
+  // ═══════════════════════════════════════════════════════════════════════
   function parseUploadedSpreadsheet(contents, filename) {
     var commaIdx = contents.indexOf(",");
     var contentString = commaIdx >= 0 ? contents.slice(commaIdx + 1) : contents;
@@ -345,6 +355,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     return parseDataframeToSites(rows, filename);
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // load_default_coordinates
+  // ═══════════════════════════════════════════════════════════════════════
   function loadDefaultCoordinates() {
     return new Promise(function (resolve) {
       var idx = 0;
@@ -388,12 +401,12 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     });
   }
 
+  // Initial state populated asynchronously at module load.
   var INITIAL_COORDINATE_SITES = [];
   var INITIAL_COORD_STATUS = "";
 
   if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.coordinatesRows &&
       window.ZAMBIA_AUTOLOAD.coordinatesRows.length > 0) {
-   
     var _parsedSync = parseDataframeToSites(
       window.ZAMBIA_AUTOLOAD.coordinatesRows,
       "power_plants_coordinates.xlsx"
@@ -404,11 +417,98 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // Register auto-loader (so Overview reads the register even if the
+  // Power Plants tab hasn't been opened yet).
+  // ═══════════════════════════════════════════════════════════════════════
+  function tableToObjectsSimple(table) {
+    if (!table || !table.length) return [];
+    var headerIdx = 0;
+    var nameHints = ["name", "plant", "project", "site", "station", "title"];
+    var capHints = ["capacity", "mw", "cap"];
+    for (var r = 0; r < Math.min(table.length, 10); r++) {
+      var row = table[r];
+      if (!row || row.length < 2) continue;
+      var hasName = false, hasCap = false;
+      for (var c = 0; c < row.length; c++) {
+        var cell = String(row[c] == null ? "" : row[c]).trim().toLowerCase();
+        if (!hasName && nameHints.some(function (h) { return cell.indexOf(h) !== -1; })) hasName = true;
+        if (!hasCap && capHints.some(function (h) { return cell.indexOf(h) !== -1; })) hasCap = true;
+      }
+      if (hasName && hasCap) { headerIdx = r; break; }
+    }
+    var headers = (table[headerIdx] || []).map(function (h) {
+      return String(h == null ? "" : h).trim();
+    });
+    var objs = [];
+    for (var i = headerIdx + 1; i < table.length; i++) {
+      var rd = table[i];
+      if (!rd || !rd.length) continue;
+      var obj = {};
+      for (var j = 0; j < headers.length; j++) {
+        if (headers[j]) obj[headers[j]] = rd[j];
+      }
+      objs.push(obj);
+    }
+    return objs;
+  }
+
+  function loadRegisterFromFiles(state) {
+    if (state._overviewRegisterPromise) return state._overviewRegisterPromise;
+
+    var idx = 0;
+
+    function tryNext() {
+      if (idx >= REGISTER_FILE_CANDIDATES.length) return Promise.resolve(null);
+      var c = REGISTER_FILE_CANDIDATES[idx++];
+
+      if (c.isCsv && typeof Papa === "undefined") return tryNext();
+      if (!c.isCsv && typeof XLSX === "undefined") return tryNext();
+      if (typeof fetch !== "function") return Promise.resolve(null);
+
+      return fetch(c.url, { cache: "no-cache" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return c.isCsv ? r.text() : r.arrayBuffer();
+        })
+        .then(function (payload) {
+          var rows;
+          if (c.isCsv) {
+            var table = Papa.parse(payload, { header: false, skipEmptyLines: true }).data;
+            rows = tableToObjectsSimple(table);
+          } else {
+            var wb = XLSX.read(new Uint8Array(payload), { type: "array" });
+            var ws = wb.Sheets[wb.SheetNames[0]];
+            var table = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+            rows = tableToObjectsSimple(table);
+          }
+          if (!rows || !rows.length) throw new Error("Empty register");
+          return rows;
+        })
+        .catch(function () { return tryNext(); });
+    }
+
+    var promise = tryNext().then(function (rows) {
+      state._overviewRegisterPromise = null;
+      if (rows && rows.length) {
+        state.powerPlantsDf = rows;
+        state._powerPlantsLoadError = null;
+        return rows;
+      }
+      return null;
+    });
+
+    state._overviewRegisterPromise = promise;
+    return promise;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // build_stations_map_figure
+  // ═══════════════════════════════════════════════════════════════════════
   function buildStationsMapFigure(registeredSites) {
     var registered = registeredSites || [];
     var traces = [];
 
-   
     Object.keys(TECH_COLORS).forEach(function (technology) {
       var subset = registered.filter(function (item) { return item.type === technology; });
       if (!subset.length) return;
@@ -490,7 +590,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           center: MAP_CENTER,
           zoom: MAP_ZOOM
         },
-        
         dragmode: false,
         clickmode: "event",
         margin: { l: 0, r: 0, t: 0, b: 0 },
@@ -511,7 +610,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     };
   }
 
- 
+  // ═══════════════════════════════════════════════════════════════════════
+  // build_detail_sidebar
+  // ═══════════════════════════════════════════════════════════════════════
   function buildDetailSidebar(clickData) {
     if (!clickData || !clickData.points || !clickData.points.length) {
       return "<div>" +
@@ -584,7 +685,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       "</div>";
   }
 
- 
+  // ═══════════════════════════════════════════════════════════════════════
+  // Triangle SDF sprite
+  // ═══════════════════════════════════════════════════════════════════════
   function makeTriangleSDF(size) {
     var w = size, h = size;
     var data = new Uint8Array(w * h * 4);
@@ -703,6 +806,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // setupMapInteraction
+  // ═══════════════════════════════════════════════════════════════════════
   function setupMapInteraction(mapDiv) {
     if (!mapDiv) return;
 
@@ -795,27 +901,66 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       }
     }
 
-    // ── KPI numbers (mirror the Python's APP_STATE["power_plants_df"] logic) ──
+    // ── KPI numbers, read from the register ──
     var plantsDf = state.powerPlantsDf;
+
     if (!plantsDf || plantsDf.length === 0) {
       if (window.ZAMBIA_AUTOLOAD && window.ZAMBIA_AUTOLOAD.powerPlantsRows &&
           window.ZAMBIA_AUTOLOAD.powerPlantsRows.length > 0) {
         plantsDf = normalizeRowObjects(window.ZAMBIA_AUTOLOAD.powerPlantsRows);
+        state.powerPlantsDf = plantsDf;
       }
     }
 
-    var registerEntries, registerTotalMw, hydroMw, solarMw;
+    // If still no register, fetch it asynchronously from the data folder.
+    if ((!plantsDf || plantsDf.length === 0) &&
+        !state._overviewRegisterLoadAttempted &&
+        typeof fetch === "function") {
+      state._overviewRegisterLoadAttempted = true;
+      loadRegisterFromFiles(state).then(function (rows) {
+        if (rows && rows.length > 0 &&
+            window.ZambiaApp && window.ZambiaApp.State &&
+            window.ZambiaApp.State.currentPath === "/" &&
+            typeof window.ZambiaApp.renderRoute === "function") {
+          window.ZambiaApp.renderRoute("/");
+        }
+      });
+    }
+
+    var registerEntries, registerTotalMw, hydroMw, solarMw, installedMw;
+
     if (plantsDf && plantsDf.length > 0) {
       var cols = Object.keys(plantsDf[0]);
-      var capCol = findColumn(cols, ["capacity (mw)", "capacity_mw", "capacity", "mw", "installed capacity"]);
+      var capCol = findColumn(cols, [
+        "capacity (mw)", "capacity_mw", "capacity", "mw", "installed capacity"
+      ]);
       var typeCol = findColumn(cols, ["type", "technology", "tech", "fuel"]);
+      var statusCol = findColumn(cols, ["status", "project status", "state", "stage"]);
+
       registerEntries = plantsDf.length;
-      registerTotalMw = 0; hydroMw = 0; solarMw = 0;
+      registerTotalMw = 0;
+      hydroMw = 0;
+      solarMw = 0;
+      installedMw = 0;
+
       plantsDf.forEach(function (r) {
         var mw = capCol ? parseFloat(r[capCol]) : 0;
         if (isNaN(mw)) mw = 0;
         registerTotalMw += mw;
-        var t = typeCol && r[typeCol] != null ? String(r[typeCol]).trim().toLowerCase() : "";
+
+        // National installed capacity = operational entries only.
+        // Entries with an empty status are treated as operational
+        // (the ministry register defaults to completed plants).
+        var st = statusCol && r[statusCol] != null
+          ? String(r[statusCol]).trim().toLowerCase()
+          : "";
+        var operational =
+          !st || /complete|operat|online|running|commissioned/.test(st);
+        if (operational) installedMw += mw;
+
+        var t = typeCol && r[typeCol] != null
+          ? String(r[typeCol]).trim().toLowerCase()
+          : "";
         if (t.indexOf("hydro") !== -1) hydroMw += mw;
         if (t.indexOf("solar") !== -1) solarMw += mw;
       });
@@ -828,11 +973,33 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       solarMw = POWER_STATIONS
         .filter(function (x) { return x.type === "Solar"; })
         .reduce(function (s, x) { return s + (x.mw || 0); }, 0);
+      installedMw = POWER_STATIONS
+        .filter(function (x) { return x.status === "Completed"; })
+        .reduce(function (s, x) { return s + (x.mw || 0); }, 0);
     }
+
+    // If the workflow module has projects loaded (i.e. the Power Plants tab
+    // has run at least once), prefer its live operational capacity so stage
+    // changes and manual registrations are reflected here too.
+    var workflowInstalled = null;
+    try {
+      var wf = window.ZambiaApp.PowerPlantWorkflow;
+      if (wf && typeof wf.getProjects === "function" &&
+          typeof wf.getOperationalCapacity === "function") {
+        var wfProjects = wf.getProjects();
+        if (wfProjects && wfProjects.length > 0) {
+          workflowInstalled = wf.getOperationalCapacity();
+        }
+      }
+    } catch (e) {}
+
+    var installedDisplay = (workflowInstalled != null)
+      ? workflowInstalled
+      : installedMw;
 
     var initialStatusMsg = state._initialCoordStatus || INITIAL_COORD_STATUS || "";
 
-    // ── Build container HTML (mirrors render(df)'s layout tree) ──
+    // ── Build container HTML ──
     container.innerHTML =
       "<div style=\"padding:0;margin:0;width:100%;box-sizing:border-box;\">" +
 
@@ -850,7 +1017,14 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
         // 5-card KPI row
         "<div style=\"display:flex;gap:12px;margin-bottom:12px;\">" +
-          kpiCard("NATIONAL INSTALLED CAPACITY", "4,722 MW", "Ministry headline figure") +
+          kpiCard("NATIONAL INSTALLED CAPACITY",
+            installedDisplay.toLocaleString(undefined, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1
+            }) + " MW",
+            workflowInstalled != null
+              ? "Operational plants (workflow)"
+              : "Operational plants from register") +
           kpiCard("REGISTERED GENERATION ENTRIES", String(registerEntries), "Entries in working register") +
           kpiCard("REGISTER CAPACITY TOTAL",
             registerTotalMw.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " MW",
@@ -883,7 +1057,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     if (mapDiv && typeof Plotly !== "undefined") {
       var fig = buildStationsMapFigure(state.registeredSites || []);
-      // NOTE: no `scrollZoom` in config — MapLibre owns wheel-zoom.
       Plotly.newPlot(mapDiv, fig.data, fig.layout, {
         displaylogo: false,
         responsive: true
@@ -901,7 +1074,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
         updateOverviewStationDetail(sidebarEl, data);
       });
 
-      // Debounced window-resize handler (single canvas resize, no loop).
       var resizeTimer = null;
       window.addEventListener("resize", function () {
         if (resizeTimer) clearTimeout(resizeTimer);
@@ -915,8 +1087,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
     }
 
-    // If we still have no registered sites, try an async load of the default
-    // coordinates (mirrors Python's module-level load_default_coordinates).
     if ((!state.registeredSites || state.registeredSites.length === 0) &&
         !state._coordsAutoloadAttempted) {
       state._coordsAutoloadAttempted = true;
@@ -941,7 +1111,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       });
     }
 
-    // Upload handler (equivalent of handle_overview_upload callback).
     if (fileInput) {
       fileInput.addEventListener("change", function (e) {
         var file = e.target.files && e.target.files[0];
@@ -965,8 +1134,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // Export — same public API as before plus the helpers, matching Python's
-  // module-level functions.
+  // Export
   // ═══════════════════════════════════════════════════════════════════════
   window.ZambiaApp.Tabs.overview = {
     render: function (container, state) {
@@ -982,7 +1150,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     handleOverviewUpload: handleOverviewUpload,
     updateOverviewMap: updateOverviewMap,
     updateOverviewStationDetail: updateOverviewStationDetail,
-    // Expose constants for other tabs / external use
     TECH_COLORS: TECH_COLORS,
     POWER_STATIONS: POWER_STATIONS,
     DETAILED_STATIONS: DETAILED_STATIONS
