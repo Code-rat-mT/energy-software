@@ -1,4 +1,3 @@
-
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
@@ -19,7 +18,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     "Solar": ["#92400e", "#fef3c7"],
     "Coal": ["#44403c", "#e7e5e4"],
     "HFO": ["#7c2d12", "#fed7aa"],
-    "Diesel": ["#6b21a8", "#f3e8ff"]
+    "Diesel": ["#6b21a8", "#f3e8ff"],
+    "Wind": ["#0e7490", "#cffafe"],
+    "Biomass": ["#15803d", "#dcfce7"]
   };
 
   var PLANT_PROVINCE_MAP = {
@@ -74,9 +75,68 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     "Chama": "Eastern"
   };
 
+  var STAGES = [
+    "Feasibility Study",
+    "Under Construction",
+    "Awaiting Commissioning",
+    "Commissioned"
+  ];
+
+  var SECTION_ORDER = [
+    "Under Construction",
+    "Feasibility Study",
+    "Awaiting Commissioning",
+    "Commissioned"
+  ];
+
+  var STAGE_META = {
+    "Under Construction": {
+      title: "Under Construction",
+      subtitle: "Active builds (pipeline_projects_underconstruction.xlsx)",
+      hdrCls: "zp-hdr--uc",
+      footer: "Total Under Construction Capacity",
+      empty: "No plants under construction"
+    },
+    "Feasibility Study": {
+      title: "Feasibility Studies",
+      subtitle: "Pipeline projects under study (pipeline_projects_fsbly.xlsx)",
+      hdrCls: "zp-hdr--fs",
+      footer: "Total Potential Capacity",
+      empty: "No feasibility studies recorded"
+    },
+    "Awaiting Commissioning": {
+      title: "Awaiting Commissioning",
+      subtitle: "Projects ready for commissioning",
+      hdrCls: "zp-hdr--aw",
+      footer: "Total Awaiting Commissioning Capacity",
+      empty: "No projects awaiting commissioning"
+    },
+    "Commissioned": {
+      title: "Commissioned",
+      subtitle: "Operational generation register",
+      hdrCls: "zp-hdr--cm",
+      footer: "Total Installed Capacity",
+      empty: "No commissioned plants"
+    }
+  };
+
+  var MANUAL_KEY = "zp_manual_projects_v1";
+
   /* =====================================================
      1. GENERAL HELPERS
   ===================================================== */
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+      return {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[ch];
+    });
+  }
 
   function parseCapacityValue(raw) {
     if (raw == null) return null;
@@ -223,6 +283,8 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     if (/(coal|thermal)/.test(n)) return "Coal";
     if (/(diesel)/.test(n)) return "Diesel";
     if (/(hfo|heavy fuel)/.test(n)) return "HFO";
+    if (/(wind)/.test(n)) return "Wind";
+    if (/(biomass)/.test(n)) return "Biomass";
 
     return "Other";
   }
@@ -245,6 +307,10 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   function normalizeStatus(raw) {
     var s = String(raw || "").toLowerCase();
+
+    if (/awaiting commission|ready for commission/.test(s)) {
+      return "Awaiting Commissioning";
+    }
 
     if (/under|construct|building/.test(s)) {
       return "Under Construction";
@@ -275,6 +341,29 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     var inferred = inferTypeFromName(name);
 
     return TECH_COLORS[inferred] ? inferred : "Other";
+  }
+
+  /* =====================================================
+     MANUAL PROJECT STORAGE
+  ===================================================== */
+
+  function loadManualProjects() {
+    try {
+      var raw = localStorage.getItem(MANUAL_KEY);
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveManualProjects(arr) {
+    try {
+      localStorage.setItem(MANUAL_KEY, JSON.stringify(arr));
+    } catch (e) {
+      console.warn("[power_plants] Could not save manual projects:", e);
+    }
   }
 
   /* =====================================================
@@ -500,272 +589,332 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   }
 
   /* =====================================================
-     3. PIPELINE HELPERS
+     3. WORKFLOW BRIDGE
   ===================================================== */
 
-  function getUnderConstructionItems(plants, state) {
-    if (
-      state &&
-      Array.isArray(state.underConstructionProjectsDf) &&
-      state.underConstructionProjectsDf.length > 0
-    ) {
-      return state.underConstructionProjectsDf.slice();
+  function getWorkflow() {
+    var wf = window.ZambiaApp.PowerPlantWorkflow;
+
+    if (!wf || typeof wf.initialize !== "function") {
+      throw new Error(
+        "PowerPlantWorkflow module was not loaded. Check script order in index.html."
+      );
     }
 
-    return (plants || []).filter(function (p) {
-      return p["Status"] === "Under Construction";
-    });
+    return wf;
   }
 
-  function getFeasibilityItems(plants, state) {
-    if (
-      state &&
-      Array.isArray(state.feasibilityProjectsDf) &&
-      state.feasibilityProjectsDf.length > 0
-    ) {
-      return state.feasibilityProjectsDf.slice();
+  function stageForRegisterPlant(p) {
+    var raw = String(p["Raw Status"] || "").toLowerCase();
+
+    if (/awaiting commission|ready for commission/.test(raw)) {
+      return "Awaiting Commissioning";
     }
 
-    return (plants || []).filter(function (p) {
-      return p["Status"] === "Planned";
+    if (p["Status"] === "Under Construction") {
+      return "Under Construction";
+    }
+
+    if (p["Status"] === "Planned") {
+      return "Feasibility Study";
+    }
+
+    return "Commissioned";
+  }
+
+  function mapToWorkflow(p, stage) {
+    var note =
+      p["Project Status"] ||
+      p["Status Note"] ||
+      p["Raw Status"] ||
+      "";
+
+    if (!note && stage === "Commissioned") {
+      note = "Operational";
+    }
+
+    return {
+      "Project ID": p["Project ID"],
+      "Plant Name": p["Plant Name"],
+      "Owner": p["Owner"] || "—",
+      "Type": p["Type"] || "Other",
+      "Capacity (MW)": Number(p["Capacity (MW)"]) || 0,
+      "Province": p["Province"] || "",
+      "District": p["District"] || "",
+      "Workflow Stage": stage,
+      "Status Note": note
+    };
+  }
+
+  function collectSourceProjects(state) {
+    var out = [];
+
+    (state.powerPlantsDf || []).forEach(function (p) {
+      out.push(mapToWorkflow(p, stageForRegisterPlant(p)));
     });
+
+    (state.underConstructionProjectsDf || []).forEach(function (p) {
+      out.push(mapToWorkflow(p, "Under Construction"));
+    });
+
+    (state.feasibilityProjectsDf || []).forEach(function (p) {
+      out.push(mapToWorkflow(p, "Feasibility Study"));
+    });
+
+    loadManualProjects().forEach(function (m) {
+      if (!m || !m.name || !m.category) return;
+
+      out.push({
+        "Project ID": m.id,
+        "Plant Name": m.name,
+        "Owner": m.developer || "—",
+        "Type": m.tech || "Other",
+        "Capacity (MW)": Number(m.mw) || 0,
+        "Province": m.province || "",
+        "District": m.district || "",
+        "Workflow Stage": m.category,
+        "Status Note": m.status || ""
+      });
+    });
+
+    return out;
+  }
+
+  function ensureWorkflowProjects(state) {
+    var wf = getWorkflow();
+
+    var sig = [
+      (state.powerPlantsDf || []).length,
+      (state.underConstructionProjectsDf || []).length,
+      (state.feasibilityProjectsDf || []).length,
+      loadManualProjects().length
+    ].join("|");
+
+    var existing = wf.getProjects();
+
+    if (
+      state._zpWorkflowDirty ||
+      state._zpWorkflowSig !== sig ||
+      !existing.length
+    ) {
+      wf.initialize(collectSourceProjects(state));
+      state._zpWorkflowSig = sig;
+      state._zpWorkflowDirty = false;
+    }
+
+    return wf.getProjects();
   }
 
   /* =====================================================
-     4. CHART
+     4. CHART — installed capacity by province only
   ===================================================== */
 
-  function buildPowerPlantsChart(plants) {
-    if (!plants || !plants.length) {
+  function buildPowerPlantsChart(projects) {
+    if (!projects || !projects.length) {
       return { data: [], layout: {} };
     }
 
-    var grouped = {};
-    var provTotals = {};
+    var totals = {};
 
-    plants.forEach(function (p) {
-      var prov = p["Province"];
-      var status = p["Status"];
-      var cap = Number(p["Capacity (MW)"]) || 0;
+    projects.forEach(function (p) {
+      if (p["Workflow Stage"] !== "Commissioned") return;
 
-      if (!grouped[prov]) grouped[prov] = {};
-
-      grouped[prov][status] =
-        (grouped[prov][status] || 0) + cap;
-
-      provTotals[prov] = (provTotals[prov] || 0) + cap;
+      var prov = p["Province"] || "Not supplied";
+      totals[prov] = (totals[prov] || 0) + (Number(p["Capacity (MW)"]) || 0);
     });
 
-    var provinceOrder = Object.keys(provTotals).sort(function (a, b) {
-      return provTotals[b] - provTotals[a];
+    var provinceOrder = Object.keys(totals).sort(function (a, b) {
+      return totals[b] - totals[a];
     });
 
-    var statusOrder = [
-      "Completed",
-      "Under Construction",
-      "Planned"
-    ];
+    var yValues = provinceOrder.map(function (prov) {
+      return totals[prov];
+    });
 
-    var statusColors = {
-      "Completed": "#10b981",
-      "Under Construction": "#f59e0b",
-      "Planned": "#94a3b8"
+    var trace = {
+      type: "bar",
+      x: provinceOrder,
+      y: yValues,
+      text: yValues.map(function (v) { return v.toFixed(0); }),
+      textposition: "outside",
+      textfont: { size: 10 },
+      marker: { color: "#10b981" },
+      hovertemplate: "%{x}<br>Installed: %{y:,.0f} MW<extra></extra>"
     };
 
-    var traces = [];
-
-    statusOrder.forEach(function (status) {
-      var yValues = provinceOrder.map(function (prov) {
-        return (grouped[prov] && grouped[prov][status]) || 0;
-      });
-
-      if (yValues.every(function (v) {
-        return v === 0;
-      })) {
-        return;
-      }
-
-      traces.push({
-        type: "bar",
-        name: status,
-        x: provinceOrder,
-        y: yValues,
-        text: yValues.map(function (v) {
-          return v > 0 ? v.toFixed(0) : "";
-        }),
-        textposition: "inside",
-        textfont: { size: 10 },
-        marker: { color: statusColors[status] }
-      });
-    });
-
     return {
-      data: traces,
+      data: [trace],
       layout: {
-        barmode: "stack",
-        margin: { r: 20, t: 40, l: 45, b: 35 },
+        margin: { r: 20, t: 50, l: 50, b: 65 },
+        paper_bgcolor: "rgba(0,0,0,0)",
+        plot_bgcolor: "rgba(0,0,0,0)",
+        showlegend: false,
         yaxis: {
-          title: {
-            text: "Capacity (MW)",
-            font: { size: 11 }
-          },
-          tickfont: { size: 10 }
+          title: { text: "Capacity (MW)", font: { size: 11 } },
+          tickfont: { size: 10 },
+          gridcolor: "#e2e8f0",
+          rangemode: "tozero"
         },
         xaxis: {
           title: "",
-          tickfont: { size: 10 }
+          tickfont: { size: 10 },
+          tickangle: -25,
+          gridcolor: "#e2e8f0"
         },
         title: {
-          text: "Installed Capacity by Province & Status",
+          text: "Installed Capacity by Province",
           x: 0.5,
           font: { size: 13 }
-        },
-        legend: {
-          orientation: "h",
-          yanchor: "bottom",
-          y: 1.02,
-          xanchor: "right",
-          x: 1,
-          font: { size: 10 }
         }
       }
     };
   }
 
   /* =====================================================
-     5. PIPELINE TABLES
+     5. STAGE TABLES
   ===================================================== */
 
-  function escapeHtml(value) {
-    return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
-      return {
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-      }[ch];
-    });
+  function labelForForward(next) {
+    if (next === "Under Construction") return "Move to Construction";
+    if (next === "Awaiting Commissioning") return "Mark Ready for Commissioning";
+    if (next === "Commissioned") return "Commission Plant";
+    return "Move to " + next;
   }
 
-  function renderPipelineLists(plants, state) {
-    var underConstruction = getUnderConstructionItems(plants, state);
-    var feasibility = getFeasibilityItems(plants, state);
+  function labelForBack(prev) {
+    if (prev === "Feasibility Study") return "Back to Feasibility Study";
+    if (prev === "Under Construction") return "Back to Construction";
+    if (prev === "Awaiting Commissioning") return "Back to Awaiting Commissioning";
+    return "Back to " + prev;
+  }
 
-    function buildList(items, emptyMsg) {
-      if (!items.length) {
-        return '<div style="padding:24px;color:#94a3b8;text-align:center;font-style:italic;font-size:12px;">' +
-          emptyMsg +
-          "</div>";
-      }
+  function buildStageButtons(stage, id) {
+    var idx = STAGES.indexOf(stage);
+    var buttons = [];
 
-      items.sort(function (a, b) {
-        return (Number(b["Capacity (MW)"]) || 0) -
-          (Number(a["Capacity (MW)"]) || 0);
-      });
+    if (stage === "Commissioned") {
+      buttons.push('<span class="zp-op-label">✓ Operational</span>');
+    }
 
-      var rows = items.map(function (p) {
+    if (idx > 0) {
+      var prev = STAGES[idx - 1];
+      buttons.push(
+        '<button class="zp-btn zp-btn-back" data-zp-move="' +
+        escapeHtml(id) +
+        '" data-zp-target="' +
+        escapeHtml(prev) +
+        '">' + escapeHtml(labelForBack(prev)) + "</button>"
+      );
+    }
+
+    if (idx >= 0 && idx < STAGES.length - 1) {
+      var next = STAGES[idx + 1];
+      buttons.push(
+        '<button class="zp-btn zp-btn-forward" data-zp-move="' +
+        escapeHtml(id) +
+        '" data-zp-target="' +
+        escapeHtml(next) +
+        '">' + escapeHtml(labelForForward(next)) + "</button>"
+      );
+    }
+
+    return '<div class="zp-actions">' + buttons.join("") + "</div>";
+  }
+
+  function renderStageSection(stage, items) {
+    var meta = STAGE_META[stage];
+    var total = items.reduce(function (s, p) {
+      return s + (Number(p["Capacity (MW)"]) || 0);
+    }, 0);
+
+    items.sort(function (a, b) {
+      return (Number(b["Capacity (MW)"]) || 0) -
+        (Number(a["Capacity (MW)"]) || 0);
+    });
+
+    var rows = "";
+
+    if (!items.length) {
+      rows = "<tr><td colspan='6' class='zp-empty'>" +
+        escapeHtml(meta.empty) + "</td></tr>";
+    } else {
+      items.forEach(function (p) {
+        var id = p["Project ID"];
         var tc = TECH_COLORS[p["Type"]] || ["#475569", "#f1f5f9"];
+        var loc = [p["District"], p["Province"]].filter(Boolean).join(", ");
+        var statusText = p["Status Note"] || p["Workflow Stage"] || "—";
 
-        var locText =
-          p["District"] &&
-          p["Province"] &&
-          p["Province"] !== "Not supplied"
-            ? p["District"] + ", " + p["Province"]
-            : (p["Province"] || p["District"] || "—");
-
-        var statusText =
-          p["Project Status"] ||
-          p["Raw Status"] ||
-          p["Status"] ||
-          "—";
-
-        return "<tr style='border-top:1px solid #f1f5f9;'>" +
-          "<td style='padding:6px 8px;font-weight:500;font-size:11px;color:#0f172a;word-break:break-word;'>" +
-            escapeHtml(p["Plant Name"]) +
-          "</td>" +
-          "<td style='padding:6px 8px;font-size:10px;color:#64748b;word-break:break-word;'>" +
-            escapeHtml(p["Owner"]) +
-          "</td>" +
-          "<td style='padding:6px 8px;text-align:center;'>" +
-            "<span style='padding:1px 5px;border-radius:3px;font-size:9px;background:" +
-              tc[1] + ";color:" + tc[0] +
-              ";font-weight:600;white-space:nowrap;'>" +
-              escapeHtml(p["Type"]) +
-            "</span>" +
-          "</td>" +
-          "<td style='padding:6px 8px;text-align:right;font-size:11px;color:#0f172a;white-space:nowrap;'>" +
-            (Number(p["Capacity (MW)"]) || 0).toFixed(1) +
-          "</td>" +
-          "<td style='padding:6px 8px;font-size:10px;color:#64748b;'>" +
-            escapeHtml(locText) +
-          "</td>" +
-          "<td style='padding:6px 8px;font-size:10px;color:#475569;'>" +
-            "<span style='padding:1px 5px;border-radius:3px;font-size:9px;background:#f1f5f9;color:#334155;font-weight:500;'>" +
-              escapeHtml(statusText) +
-            "</span>" +
-          "</td>" +
-        "</tr>";
-      }).join("");
-
-      return "<table style='width:100%;border-collapse:collapse;'>" +
-        "<thead><tr>" +
-          "<th style='padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;'>Project</th>" +
-          "<th style='padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;'>Developer</th>" +
-          "<th style='padding:6px 8px;text-align:center;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;'>Tech</th>" +
-          "<th style='padding:6px 8px;text-align:right;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;'>MW</th>" +
-          "<th style='padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;'>Location</th>" +
-          "<th style='padding:6px 8px;text-align:left;font-size:10px;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;'>Status</th>" +
-        "</tr></thead>" +
-        "<tbody>" + rows + "</tbody>" +
-      "</table>";
+        rows += "<tr class='zp-data-row'>" +
+          "<td class='zp-c-name'>" + escapeHtml(p["Plant Name"]) + "</td>" +
+          "<td class='zp-c-owner'>" + escapeHtml(p["Owner"] || "—") + "</td>" +
+          "<td class='zp-c-tech'><span class='zp-tech-badge' style='background:" +
+            tc[1] + ";color:" + tc[0] + "'>" +
+            escapeHtml(p["Type"] || "Other") + "</span></td>" +
+          "<td class='zp-c-mw'>" +
+            (Number(p["Capacity (MW)"]) || 0).toFixed(1) + "</td>" +
+          "<td class='zp-c-loc'>" + escapeHtml(loc || "—") + "</td>" +
+          "<td class='zp-c-status'><span class='zp-status-pill'>" +
+            escapeHtml(statusText) + "</span></td>" +
+        "</tr>" +
+        "<tr class='zp-actions-row'><td colspan='6'>" +
+          buildStageButtons(stage, id) +
+        "</td></tr>";
+      });
     }
 
-    function buildColumn(title, subtitle, items, headerColor, emptyMsg, totalFooterLabel) {
-      var total = items.reduce(function (s, p) {
-        return s + (Number(p["Capacity (MW)"]) || 0);
-      }, 0);
-
-      return "<div style='flex:1;min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.05);'>" +
-        "<div style='padding:10px 12px;border-bottom:1px solid #e2e8f0;background:" + headerColor + ";'>" +
-          "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;'>" +
-            "<span style='font-weight:600;color:white;font-size:13px;'>" + title + "</span>" +
-            "<span style='font-weight:600;color:white;font-size:11px;white-space:nowrap;'>" +
-              items.length + " projects · " + total.toFixed(1) + " MW" +
-            "</span>" +
-          "</div>" +
-          "<div style='font-size:10px;color:rgba(255,255,255,0.9);margin-top:2px;'>" +
-            subtitle +
-          "</div>" +
+    return "<div class='zp-section'>" +
+      "<div class='zp-section-header " + meta.hdrCls + "'>" +
+        "<div class='zp-section-header-top'>" +
+          "<span class='zp-section-title'>" + escapeHtml(meta.title) + "</span>" +
+          "<span class='zp-section-stats'>" + items.length + " projects · " +
+            total.toFixed(1) + " MW</span>" +
         "</div>" +
-        "<div style='max-height:380px;overflow-y:auto;'>" +
-          buildList(items, emptyMsg) +
-        "</div>" +
-        "<div style='padding:8px 12px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:11px;font-weight:600;color:#0f172a;'>" +
-          "<span>" + totalFooterLabel + "</span>" +
-          "<span>" + total.toFixed(1) + " MW</span>" +
-        "</div>" +
-      "</div>";
-    }
-
-    return "<div style='display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;'>" +
-      buildColumn(
-        "Under Construction",
-        "Active builds (pipeline_projects_underconstruction.xlsx)",
-        underConstruction,
-        "#f59e0b",
-        "No plants under construction",
-        "Total Under Construction Capacity"
-      ) +
-      buildColumn(
-        "Feasibility Studies",
-        "Pipeline projects under study (pipeline_projects_fsbly.xlsx)",
-        feasibility,
-        "#64748b",
-        "No feasibility studies recorded",
-        "Total Potential Capacity"
-      ) +
+        "<div class='zp-section-sub'>" + escapeHtml(meta.subtitle) + "</div>" +
+      "</div>" +
+      "<div class='zp-section-body'>" +
+        "<table class='zp-table'>" +
+          "<colgroup>" +
+            "<col><col><col><col><col><col>" +
+          "</colgroup>" +
+          "<thead><tr>" +
+            "<th>Project</th>" +
+            "<th>Developer</th>" +
+            "<th class='zp-c-tech'>Tech</th>" +
+            "<th class='zp-c-mw'>MW</th>" +
+            "<th>Location</th>" +
+            "<th>Status</th>" +
+          "</tr></thead>" +
+          "<tbody>" + rows + "</tbody>" +
+        "</table>" +
+      "</div>" +
+      "<div class='zp-section-footer'>" +
+        "<span>" + escapeHtml(meta.footer) + "</span>" +
+        "<span>" + total.toFixed(1) + " MW</span>" +
+      "</div>" +
     "</div>";
+  }
+
+  function renderPipelineSections(projects) {
+    var byStage = {};
+
+    STAGES.forEach(function (s) {
+      byStage[s] = [];
+    });
+
+    projects.forEach(function (p) {
+      var stage = p["Workflow Stage"];
+      if (byStage[stage]) byStage[stage].push(p);
+    });
+
+    var html = "<div class='zp-sections-grid'>";
+
+    SECTION_ORDER.forEach(function (stage) {
+      html += renderStageSection(stage, byStage[stage].slice());
+    });
+
+    html += "</div>";
+
+    return html;
   }
 
   /* =====================================================
@@ -773,87 +922,65 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   ===================================================== */
 
   function buildUploadCard(prominent) {
-    var h = prominent ? 140 : 52;
-
-    return "<div id='power-upload-card' data-prominent='" +
-      (prominent ? "1" : "0") +
-      "' style='width:100%;height:" + h +
-      "px;border:2px dashed #94a3b8;border-radius:6px;background:#f8fafc;cursor:pointer;display:flex;align-items:center;justify-content:center;'>" +
-      "<div style='font-size:13px;color:#334155;'>📁 Drag &amp; Drop or " +
-      "<span style='color:#0066cc;font-weight:600;cursor:pointer;'>Select CSV / XLSX</span>" +
+    return "<div id='power-upload-card' class='zp-upload-card" +
+      (prominent ? " zp-upload-card--prominent" : "") + "'>" +
+      "<div class='zp-upload-inner'>📁 Drag &amp; Drop or " +
+      "<span class='zp-upload-link'>Select CSV / XLSX</span>" +
       "</div></div>";
   }
 
   function buildOpenMapButton() {
-    return "<button id='open-map-btn' style='background:#0066cc;color:white;font-weight:600;font-size:12px;padding:8px 14px;border:none;border-radius:6px;cursor:pointer;white-space:nowrap;margin-right:12px;'>🗺️ Map + Details</button>";
+    return "<button id='open-map-btn' class='zp-map-btn'>🗺️ Map + Details</button>";
+  }
+
+  function buildRegisterButton() {
+    return "<button id='register-project-btn' class='zp-register-btn'>+ Register Project</button>";
   }
 
   function totalCapacityKpiCard(completedCap, completedCount, completedProvCount, showingPipeline) {
     var hint = showingPipeline
-      ? "Click to view chart ←"
+      ? "Click to view chart"
       : "Chart displayed";
 
-    return "<div id='total-capacity-kpi-card' style='background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid #0066cc;cursor:pointer;'>" +
-      "<div style='color:#64748b;font-size:11px;'>Total Installed Capacity</div>" +
-      "<div style='margin:2px 0;color:#0f172a;font-size:19px;font-weight:600;'>" +
-        completedCap.toFixed(1) + " MW" +
-      "</div>" +
-      "<div style='color:#64748b;font-size:10px;'>" +
+    return "<div id='total-capacity-kpi-card' class='zp-kpi-card zp-kpi-card--total'>" +
+      "<div class='zp-kpi-label'>Total Installed Capacity</div>" +
+      "<div class='zp-kpi-value'>" + completedCap.toFixed(1) + " MW</div>" +
+      "<div class='zp-kpi-sub'>" +
         completedCount + " operational plants across " +
         completedProvCount + " provinces" +
       "</div>" +
-      "<div style='color:#0066cc;font-size:10px;margin-top:3px;font-weight:600;'>" +
-        hint +
-      "</div>" +
+      "<div class='zp-kpi-hint'>" + hint + "</div>" +
     "</div>";
   }
 
-  function pipelineKpiCard(plants, state, showingPipeline) {
-    var uc = getUnderConstructionItems(plants, state);
-    var fs = getFeasibilityItems(plants, state);
-
-    var ucCap = uc.reduce(function (s, p) {
-      return s + (Number(p["Capacity (MW)"]) || 0);
-    }, 0);
-
-    var fsCap = fs.reduce(function (s, p) {
-      return s + (Number(p["Capacity (MW)"]) || 0);
-    }, 0);
-
-    var totalCap = ucCap + fsCap;
-
+  function pipelineKpiCard(stats, showingPipeline) {
     var hint = showingPipeline
-      ? "Click to return to chart ←"
-      : "Click to view pipeline lists →";
+      ? "Click to return to chart"
+      : "Click to view pipeline lists";
 
-    var borderColor = showingPipeline ? "#0066cc" : "#f59e0b";
+    var activeCls = showingPipeline ? " zp-kpi-card--active" : "";
 
-    return "<div id='pipeline-kpi-card' style='background:#fff;border-radius:8px;padding:8px 12px;box-shadow:0 2px 6px rgba(0,0,0,0.08);flex:1;text-align:center;border-top:4px solid " +
-      borderColor + ";cursor:pointer;'>" +
-      "<div style='color:#64748b;font-size:11px;'>Pipeline Projects</div>" +
-      "<div style='margin:2px 0;color:#f59e0b;font-size:19px;font-weight:600;'>" +
-        totalCap.toFixed(1) + " MW" +
-      "</div>" +
-      "<div style='color:#64748b;font-size:10px;'>" +
-        uc.length + " under construction (" + ucCap.toFixed(1) +
-        " MW) · " + fs.length + " feasibility (" + fsCap.toFixed(1) +
-        " MW)" +
-      "</div>" +
-      "<div style='color:#0066cc;font-size:10px;margin-top:3px;font-weight:600;'>" +
-        hint +
-      "</div>" +
+    var detail =
+      stats.ucCount + " under construction (" + stats.ucCap.toFixed(1) + " MW) · " +
+      stats.fsCount + " feasibility (" + stats.fsCap.toFixed(1) + " MW)";
+
+    if (stats.awCount > 0) {
+      detail += " · " + stats.awCount + " awaiting (" +
+        stats.awCap.toFixed(1) + " MW)";
+    }
+
+    return "<div id='pipeline-kpi-card' class='zp-kpi-card zp-kpi-card--pipeline" +
+      activeCls + "'>" +
+      "<div class='zp-kpi-label'>Pipeline Projects</div>" +
+      "<div class='zp-kpi-value zp-kpi-value--pipeline'>" +
+        stats.totalCap.toFixed(1) + " MW</div>" +
+      "<div class='zp-kpi-sub'>" + detail + "</div>" +
+      "<div class='zp-kpi-hint'>" + hint + "</div>" +
     "</div>";
   }
 
   /* =====================================================
      7. DATA LOADING
-     
-     Important:
-     - Each loader returns a Promise.
-     - Successful requests are cached in state.
-     - Failed requests reset their attempted flag.
-     - Pipeline loaders do not independently rerender.
-     - The main loader controls the final render.
   ===================================================== */
 
   function loadPipelineFile(state, config) {
@@ -1132,9 +1259,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   /* =====================================================
      8. CENTRAL LOADING COORDINATOR
-
-     All three datasets start together. Only this function
-     requests a rerender after the initial loading cycle.
   ===================================================== */
 
   function autoLoadAll(state) {
@@ -1155,7 +1279,6 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
       var currentPath = window.ZambiaApp.State.currentPath;
 
-      // Do not rerender a different page or a page the user has left.
       if (
         currentPath === "/projects" &&
         window.ZambiaApp.renderRoute
@@ -1180,31 +1303,31 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       "Loading ministry register…";
 
     container.innerHTML =
-      "<div>" +
-        "<div style='display:flex;gap:12px;align-items:center;margin-bottom:10px;'>" +
-          "<h3 style='margin:0;color:#1e293b;font-size:17px;flex:1;'>Power Plants</h3>" +
+      "<div class='zp-page'>" +
+        "<div class='zp-top-row'>" +
+          "<h3 class='zp-title'>Power Plants</h3>" +
           buildOpenMapButton() +
         "</div>" +
 
-        "<div id='map-launch-status' style='font-size:11px;margin-bottom:8px;min-height:14px;'></div>" +
+        "<div id='map-launch-status' class='zp-status-line zp-status-line--map'></div>" +
 
-        "<div style='background:#fff;border-radius:8px;padding:40px 24px;max-width:640px;margin:40px auto;box-shadow:0 2px 6px rgba(0,0,0,0.08);'>" +
+        "<div class='zp-empty-card'>" +
 
-          "<div id='power-empty-msg' style='font-size:14px;color:#475569;margin-bottom:14px;text-align:center;font-weight:500;'>" +
+          "<div id='power-empty-msg' class='zp-empty-msg'>" +
             escapeHtml(initialMsg) +
           "</div>" +
 
-          "<div id='power-retry-container' style='text-align:center;margin-bottom:12px;'>" +
+          "<div id='power-retry-container' class='zp-retry-container'>" +
             (state._powerPlantsLoadError
-              ? "<button id='power-retry-btn' style='background:#0066cc;color:white;border:0;border-radius:5px;padding:8px 16px;cursor:pointer;font-weight:600;'>Retry loading data</button>"
+              ? "<button id='power-retry-btn' class='zp-retry-btn'>Retry loading data</button>"
               : "") +
           "</div>" +
 
           buildUploadCard(true) +
 
-          "<div style='font-size:10px;color:#94a3b8;margin-top:10px;text-align:center;'>Minimum: name + capacity columns. Province is auto-inferred if left blank.</div>" +
+          "<div class='zp-upload-hint'>Minimum: name + capacity columns. Province is auto-inferred if left blank.</div>" +
 
-          "<div id='upload-status' style='margin-top:12px;text-align:center;font-size:12px;'></div>" +
+          "<div id='upload-status' class='zp-upload-status'></div>" +
 
         "</div>" +
       "</div>";
@@ -1238,69 +1361,326 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
      10. LOADED STATE
   ===================================================== */
 
-  function renderLoadedState(container, state) {
-    var plants = state.powerPlantsDf || [];
+  function rerender(container, state) {
+    if (
+      window.ZambiaApp &&
+      typeof window.ZambiaApp.renderRoute === "function" &&
+      window.ZambiaApp.State &&
+      window.ZambiaApp.State.currentPath
+    ) {
+      window.ZambiaApp.renderRoute(window.ZambiaApp.State.currentPath);
+    } else if (container) {
+      renderLoadedState(container, state);
+    }
+  }
 
-    var completed = plants.filter(function (p) {
-      return p["Status"] === "Completed";
+  function wireStageButtons(container, state) {
+    var buttons = container.querySelectorAll("[data-zp-move]");
+
+    buttons.forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+
+        var id = btn.getAttribute("data-zp-move");
+        var target = btn.getAttribute("data-zp-target");
+
+        var wf = window.ZambiaApp.PowerPlantWorkflow;
+        var projects = wf.getProjects();
+
+        var project = null;
+
+        for (var i = 0; i < projects.length; i++) {
+          if (projects[i]["Project ID"] === id) {
+            project = projects[i];
+            break;
+          }
+        }
+
+        if (!project) {
+          alert("The selected project could not be found.");
+          return;
+        }
+
+        var current = project["Workflow Stage"];
+
+        if (target === "Commissioned") {
+          if (!confirm(
+            "Commission " + project["Plant Name"] +
+            "? Its capacity will be added to operational installed capacity."
+          )) {
+            return;
+          }
+        }
+
+        if (current === "Commissioned" && target !== "Commissioned") {
+          if (!confirm(
+            "Reopen " + project["Plant Name"] +
+            "? Its capacity will be removed from operational installed capacity."
+          )) {
+            return;
+          }
+        }
+
+        var ok = wf.moveToStage(id, target);
+
+        if (ok) {
+          rerender(container, state);
+        } else {
+          alert("The project status could not be updated.");
+        }
+      });
+    });
+  }
+
+  function openRegisterModal(container, state) {
+    var existing = document.getElementById("zp-register-modal");
+    if (existing) existing.remove();
+
+    var techKeys = Object.keys(TECH_COLORS);
+    if (techKeys.indexOf("Other") === -1) techKeys.push("Other");
+
+    var techOptions = techKeys.map(function (t) {
+      return "<option value='" + escapeHtml(t) + "'>" + escapeHtml(t) + "</option>";
+    }).join("");
+
+    var provinceOptions = "<option value=''>Select province</option>" +
+      PROVINCES.map(function (p) {
+        return "<option value='" + escapeHtml(p) + "'>" + escapeHtml(p) + "</option>";
+      }).join("");
+
+    var modalHtml =
+      "<div class='zp-modal-backdrop' id='zp-register-modal'>" +
+        "<div class='zp-modal' role='dialog' aria-modal='true'>" +
+          "<div class='zp-modal-header'>" +
+            "<h3>Register New Project</h3>" +
+            "<button type='button' class='zp-modal-close' data-zp-modal-close aria-label='Close'>&times;</button>" +
+          "</div>" +
+          "<form class='zp-modal-body' id='zp-register-form' novalidate>" +
+            "<div class='zp-form-grid'>" +
+              "<label>Project *<input name='name' required autocomplete='off'></label>" +
+              "<label>Developer<input name='developer' autocomplete='off'></label>" +
+              "<label>Tech<select name='tech'>" + techOptions + "</select></label>" +
+              "<label>Capacity (MW) *<input name='mw' type='number' min='0' step='0.1' required></label>" +
+              "<label>District<input name='district' autocomplete='off'></label>" +
+              "<label>Province<select name='province'>" + provinceOptions + "</select></label>" +
+              "<label class='zp-form-full'>Status<input name='status' placeholder='e.g. Construction progress 45%; IA signed' autocomplete='off'></label>" +
+              "<label class='zp-form-full'>Category *" +
+                "<select name='category' required>" +
+                  "<option value=''>Select category</option>" +
+                  "<option value='Feasibility Study'>Feasibility Study</option>" +
+                  "<option value='Under Construction'>Under Construction</option>" +
+                  "<option value='Awaiting Commissioning'>Awaiting Commissioning</option>" +
+                "</select>" +
+                "<span class='zp-form-hint'>Commissioned is excluded - commissioning requires top-authority approval.</span>" +
+              "</label>" +
+            "</div>" +
+            "<div class='zp-form-error' id='zp-register-error'></div>" +
+            "<div class='zp-modal-actions'>" +
+              "<button type='button' class='zp-btn' data-zp-modal-close>Cancel</button>" +
+              "<button type='submit' class='zp-btn zp-btn-forward'>Register Project</button>" +
+            "</div>" +
+          "</form>" +
+        "</div>" +
+      "</div>";
+
+    document.body.insertAdjacentHTML("beforeend", modalHtml);
+
+    var modal = document.getElementById("zp-register-modal");
+    var form = modal.querySelector("#zp-register-form");
+    var errorEl = modal.querySelector("#zp-register-error");
+
+    function closeModal() {
+      document.removeEventListener("keydown", escHandler);
+      if (modal && modal.parentNode) modal.parentNode.removeChild(modal);
+    }
+
+    function escHandler(ev) {
+      if (ev.key === "Escape") closeModal();
+    }
+
+    document.addEventListener("keydown", escHandler);
+
+    modal.addEventListener("click", function (ev) {
+      if (ev.target === modal) closeModal();
     });
 
-    var completedCap = completed.reduce(function (s, p) {
+    modal.querySelectorAll("[data-zp-modal-close]").forEach(function (btn) {
+      btn.addEventListener("click", closeModal);
+    });
+
+    var nameInput = form.querySelector("input[name='name']");
+    if (nameInput) nameInput.focus();
+
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+
+      var name = String(form.querySelector("input[name='name']").value || "").trim();
+      var developer = String(form.querySelector("input[name='developer']").value || "").trim();
+      var tech = String(form.querySelector("select[name='tech']").value || "Other");
+      var mw = parseFloat(form.querySelector("input[name='mw']").value);
+      var district = String(form.querySelector("input[name='district']").value || "").trim();
+      var province = String(form.querySelector("select[name='province']").value || "");
+      var status = String(form.querySelector("input[name='status']").value || "").trim();
+      var category = String(form.querySelector("select[name='category']").value || "");
+
+      if (!name) {
+        errorEl.textContent = "Project name is required.";
+        return;
+      }
+      if (!isFinite(mw) || mw <= 0) {
+        errorEl.textContent = "Capacity must be a positive number.";
+        return;
+      }
+      if (!category) {
+        errorEl.textContent = "Please choose a category.";
+        return;
+      }
+
+      var manual = loadManualProjects();
+      var id = "manual-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
+
+      manual.push({
+        id: id,
+        name: name,
+        developer: developer,
+        tech: tech,
+        mw: mw,
+        district: district,
+        province: province,
+        status: status,
+        category: category
+      });
+
+      saveManualProjects(manual);
+
+      closeModal();
+
+      state._zpWorkflowDirty = true;
+      state._powerPlantsShowPipeline = true;
+
+      rerender(container, state);
+    });
+  }
+
+  function wireRegisterButton(container, state) {
+    var btn = container.querySelector("#register-project-btn");
+    if (btn) {
+      btn.addEventListener("click", function () {
+        openRegisterModal(container, state);
+      });
+    }
+  }
+
+  function renderLoadedState(container, state) {
+    state._zpContainer = container;
+
+    var wf;
+
+    try {
+      wf = getWorkflow();
+    } catch (err) {
+      container.innerHTML =
+        "<div class='zp-error-box'>" + escapeHtml(err.message) + "</div>";
+      return;
+    }
+
+    if (typeof state._powerPlantsShowPipeline === "undefined") {
+      state._powerPlantsShowPipeline = true;
+    }
+
+    var projects = ensureWorkflowProjects(state);
+
+    var byStage = {};
+
+    STAGES.forEach(function (s) {
+      byStage[s] = [];
+    });
+
+    projects.forEach(function (p) {
+      var s = p["Workflow Stage"];
+      if (byStage[s]) byStage[s].push(p);
+    });
+
+    var commissioned = byStage["Commissioned"] || [];
+
+    var completedCap = commissioned.reduce(function (s, p) {
       return s + (Number(p["Capacity (MW)"]) || 0);
     }, 0);
 
     var completedProvSet = {};
 
-    completed.forEach(function (p) {
-      completedProvSet[p["Province"]] = true;
+    commissioned.forEach(function (p) {
+      if (p["Province"]) completedProvSet[p["Province"]] = true;
     });
 
     var completedProvCount = Object.keys(completedProvSet).length;
+
+    function sum(arr) {
+      return arr.reduce(function (s, p) {
+        return s + (Number(p["Capacity (MW)"]) || 0);
+      }, 0);
+    }
+
+    var uc = byStage["Under Construction"] || [];
+    var aw = byStage["Awaiting Commissioning"] || [];
+    var fs = byStage["Feasibility Study"] || [];
+
+    var pipelineStats = {
+      ucCount: uc.length,
+      ucCap: sum(uc),
+      awCount: aw.length,
+      awCap: sum(aw),
+      fsCount: fs.length,
+      fsCap: sum(fs),
+      totalCap: sum(uc) + sum(aw) + sum(fs)
+    };
+
     var showingPipeline = !!state._powerPlantsShowPipeline;
 
     var contentSection;
 
     if (showingPipeline) {
       contentSection =
-        "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>" +
-          "<div style='font-size:12px;color:#64748b;'>Pipeline projects under construction &amp; feasibility studies</div>" +
-          "<button id='back-to-chart-btn' style='background:#fff;color:#0066cc;font-weight:600;font-size:11px;padding:6px 12px;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;'>← Back to Chart</button>" +
+        "<div class='zp-content-bar'>" +
+          "<div class='zp-content-note'>Project pipeline by development stage</div>" +
+          "<button id='back-to-chart-btn' class='zp-back-btn'>Back to Chart</button>" +
         "</div>" +
 
-        "<div style='margin-bottom:10px;'>" +
-          renderPipelineLists(plants, state) +
+        "<div class='zp-sections-wrap'>" +
+          renderPipelineSections(projects) +
         "</div>";
     } else {
       contentSection =
-        "<div style='background:#fff;border-radius:8px;padding:6px;margin-bottom:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);'>" +
-          "<div id='power-plants-chart' style='height:420px;'></div>" +
+        "<div class='zp-chart-card'>" +
+          "<div id='power-plants-chart'></div>" +
         "</div>";
     }
 
     container.innerHTML =
-      "<div>" +
+      "<div class='zp-page'>" +
 
-        "<div style='display:flex;gap:12px;align-items:center;margin-bottom:6px;'>" +
-          "<h3 style='margin:0;color:#1e293b;font-size:17px;flex:1;'>" +
-            (showingPipeline ? "Pipeline Projects" : "Power Plants by Province") +
+        "<div class='zp-top-row'>" +
+          "<h3 class='zp-title'>" +
+            (showingPipeline ? "Power Plant Pipeline" : "Power Plants by Province") +
           "</h3>" +
+          buildRegisterButton() +
           buildOpenMapButton() +
-          "<div style='width:340px;'>" +
+          "<div class='zp-upload-slot'>" +
             buildUploadCard(false) +
           "</div>" +
         "</div>" +
 
-        "<div id='map-launch-status' style='font-size:11px;margin-bottom:4px;min-height:14px;'></div>" +
-        "<div id='upload-status' style='font-size:11px;margin-bottom:8px;text-align:right;min-height:14px;'></div>" +
+        "<div id='map-launch-status' class='zp-status-line zp-status-line--map'></div>" +
+        "<div id='upload-status' class='zp-status-line zp-status-line--upload'></div>" +
 
-        "<div style='display:flex;gap:10px;margin-bottom:10px;'>" +
+        "<div class='zp-kpi-row'>" +
           totalCapacityKpiCard(
             completedCap,
-            completed.length,
+            commissioned.length,
             completedProvCount,
             showingPipeline
           ) +
-          pipelineKpiCard(plants, state, showingPipeline) +
+          pipelineKpiCard(pipelineStats, showingPipeline) +
         "</div>" +
 
         contentSection +
@@ -1312,9 +1692,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     if (totalCard) {
       totalCard.addEventListener("click", function () {
         state._powerPlantsShowPipeline = false;
-        window.ZambiaApp.renderRoute(
-          window.ZambiaApp.State.currentPath
-        );
+        rerender(container, state);
       });
     }
 
@@ -1322,12 +1700,8 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     if (pipelineCard) {
       pipelineCard.addEventListener("click", function () {
-        state._powerPlantsShowPipeline =
-          !state._powerPlantsShowPipeline;
-
-        window.ZambiaApp.renderRoute(
-          window.ZambiaApp.State.currentPath
-        );
+        state._powerPlantsShowPipeline = !state._powerPlantsShowPipeline;
+        rerender(container, state);
       });
     }
 
@@ -1336,10 +1710,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     if (backBtn) {
       backBtn.addEventListener("click", function () {
         state._powerPlantsShowPipeline = false;
-
-        window.ZambiaApp.renderRoute(
-          window.ZambiaApp.State.currentPath
-        );
+        rerender(container, state);
       });
     }
 
@@ -1347,7 +1718,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       var chartDiv = container.querySelector("#power-plants-chart");
 
       if (chartDiv && typeof Plotly !== "undefined") {
-        var fig = buildPowerPlantsChart(plants);
+        var fig = buildPowerPlantsChart(projects);
 
         Plotly.newPlot(
           chartDiv,
@@ -1364,8 +1735,10 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       }
     }
 
+    wireStageButtons(container, state);
     wireUpload(container, state);
     wireMapButton(container);
+    wireRegisterButton(container, state);
   }
 
   /* =====================================================
@@ -1543,10 +1916,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       state.underConstructionProjectsDf = ucParsed;
       state._underConstructionAutoloadAttempted = true;
       state._powerPlantsShowPipeline = true;
+      state._zpWorkflowDirty = true;
 
-      window.ZambiaApp.renderRoute(
-        window.ZambiaApp.State.currentPath
-      );
+      rerender(state._zpContainer, state);
 
       return;
     }
@@ -1568,10 +1940,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       state.feasibilityProjectsDf = fsParsed;
       state._feasibilityAutoloadAttempted = true;
       state._powerPlantsShowPipeline = true;
+      state._zpWorkflowDirty = true;
 
-      window.ZambiaApp.renderRoute(
-        window.ZambiaApp.State.currentPath
-      );
+      rerender(state._zpContainer, state);
 
       return;
     }
@@ -1592,11 +1963,10 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     state.powerPlantsDf = parsed;
     state._powerPlantsLoadError = null;
     state._powerPlantsAutoloadAttempted = true;
-    state._powerPlantsShowPipeline = false;
+    state._powerPlantsShowPipeline = true;
+    state._zpWorkflowDirty = true;
 
-    window.ZambiaApp.renderRoute(
-      window.ZambiaApp.State.currentPath
-    );
+    rerender(state._zpContainer, state);
   }
 
   /* =====================================================
@@ -1605,26 +1975,31 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
   window.ZambiaApp.Tabs.power_plants = {
     render: function (container, state) {
+      state._zpContainer = container;
+
       if (
         state.powerPlantsDf &&
         state.powerPlantsDf.length > 0
       ) {
-        renderLoadedState(container, state);
-
-        // If pipeline files have not loaded yet, start their
-        // requests without forcing a separate page rerender.
-        if (
-          !state.underConstructionProjectsDf &&
-          !state._underConstructionPromise
-        ) {
-          autoLoadUnderConstruction(state);
+        if (typeof state._powerPlantsShowPipeline === "undefined") {
+          state._powerPlantsShowPipeline = true;
         }
 
-        if (
-          !state.feasibilityProjectsDf &&
-          !state._feasibilityPromise
-        ) {
-          autoLoadFeasibility(state);
+        renderLoadedState(container, state);
+
+        var needPipeline =
+          (!Array.isArray(state.underConstructionProjectsDf) ||
+            !state.underConstructionProjectsDf.length) ||
+          (!Array.isArray(state.feasibilityProjectsDf) ||
+            !state.feasibilityProjectsDf.length);
+
+        if (needPipeline && !state._powerPlantsInitialLoadPromise) {
+          var p1 = autoLoadUnderConstruction(state);
+          var p2 = autoLoadFeasibility(state);
+
+          Promise.all([p1, p2]).then(function () {
+            rerender(container, state);
+          });
         }
 
       } else {

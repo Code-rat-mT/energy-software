@@ -1,0 +1,516 @@
+/* =====================================================
+   POWER PLANTS TAB — power_plants.css
+   ===================================================== */
+
+.zp-page { padding-bottom: 40px; }
+
+.zp-top-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.zp-title {
+  margin: 0;
+  color: #1e293b;
+  font-size: 17px;
+  flex: 1;
+}
+
+.zp-map-btn {
+  background: #0066cc;
+  color: #fff;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-right: 12px;
+}
+
+.zp-upload-slot { width: 340px; }
+
+.zp-status-line { font-size: 11px; min-height: 14px; }
+.zp-status-line--map { margin-bottom: 4px; }
+.zp-status-line--upload { margin-bottom: 8px; text-align: right; }
+
+/* ===== Upload card ===== */
+
+.zp-upload-card {
+  width: 100%;
+  height: 52px;
+  border: 2px dashed #94a3b8;
+  border-radius: 6px;
+  background: #f8fafc;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.zp-upload-card--prominent { height: 140px; }
+
+.zp-upload-inner { font-size: 13px; color: #334155; }
+.zp-upload-link { color: #0066cc; font-weight: 600; cursor: pointer; }
+
+/* ===== KPI cards ===== */
+
+.zp-kpi-row {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.zp-kpi-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  flex: 1;
+  text-align: center;
+  cursor: pointer;
+}
+
+.zp-kpi-card--total { border-top: 4px solid #0066cc; }
+.zp-kpi-card--pipeline { border-top: 4px solid #f59e0b; }
+.zp-kpi-card--pipeline.zp-kpi-card--active { border-top-color: #0066cc; }
+
+.zp-kpi-label { color: #64748b; font-size: 11px; }
+.zp-kpi-value { margin: 2px 0; color: #0f172a; font-size: 19px; font-weight: 600; }
+.zp-kpi-value--pipeline { color: #f59e0b; }
+.zp-kpi-sub { color: #64748b; font-size: 10px; }
+.zp-kpi-hint { color: #0066cc; font-size: 10px; margin-top: 3px; font-weight: 600; }
+
+/* ===== Content bar ===== */
+
+.zp-content-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.zp-content-note { font-size: 12px; color: #64748b; }
+
+.zp-back-btn {
+  background: #fff;
+  color: #0066cc;
+  font-weight: 600;
+  font-size: 11px;
+  padding: 6px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.zp-sections-wrap { margin-bottom: 10px; }
+
+/* ===== Stage sections ===== */
+
+.zp-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.zp-section {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.zp-section-header {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  color: #fff;
+}
+
+.zp-hdr--uc { background: linear-gradient(135deg, #eaa514, #d48806); }
+.zp-hdr--fs { background: linear-gradient(135deg, #64748b, #475569); }
+.zp-hdr--aw { background: linear-gradient(135deg, #8b5cf6, #7c3aed); }
+.zp-hdr--cm { background: linear-gradient(135deg, #059669, #065f46); }
+
+.zp-section-header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.zp-section-title { font-weight: 600; font-size: 13px; }
+.zp-section-sub { font-size: 10px; opacity: .9; margin-top: 2px; }
+.zp-section-stats { font-weight: 600; font-size: 11px; white-space: nowrap; }
+
+.zp-section-body {
+  max-height: 420px;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+.zp-section-footer {
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+/* ===== Table ===== */
+
+.zp-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 620px;
+}
+
+.zp-table col:nth-child(1) { width: 26%; }
+.zp-table col:nth-child(2) { width: 20%; }
+.zp-table col:nth-child(3) { width: 10%; }
+.zp-table col:nth-child(4) { width: 10%; }
+.zp-table col:nth-child(5) { width: 16%; }
+.zp-table col:nth-child(6) { width: 18%; }
+
+.zp-table th {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  z-index: 1;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 10px;
+  color: #64748b;
+  font-weight: 600;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.zp-table td {
+  padding: 6px 8px;
+  font-size: 11px;
+  vertical-align: top;
+}
+
+.zp-table th.zp-c-tech,
+.zp-table td.zp-c-tech { text-align: center; }
+
+.zp-table th.zp-c-mw,
+.zp-table td.zp-c-mw { text-align: right; white-space: nowrap; }
+
+.zp-data-row td { border-top: 1px solid #f1f5f9; }
+
+.zp-c-name { font-weight: 700; color: #0f172a; word-break: break-word; }
+.zp-c-owner { color: #64748b; font-size: 10px; word-break: break-word; }
+.zp-c-loc { color: #64748b; font-size: 10px; }
+
+.zp-tech-badge {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.zp-status-pill {
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+/* ===== Action buttons under each project =====
+   Scoped under .zp-page so generic button rules in
+   styles.css (e.g. "button { padding: 10px }") cannot
+   inflate them.
+*/
+
+.zp-page .zp-actions-row td {
+  padding: 3px 8px 7px;
+  border-top: none;
+  background: #fff;
+}
+
+.zp-page .zp-actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  line-height: 1;
+}
+
+.zp-page .zp-btn {
+  padding: 3px 7px;
+  font-size: 9.5px;
+  line-height: 1.2;
+  min-height: 0;
+  height: auto;
+  width: auto;
+  margin: 0;
+  font-family: inherit;
+  font-weight: 700;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 5px;
+  color: #334155;
+  cursor: pointer;
+  box-shadow: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.zp-page .zp-btn:hover { background: #f1f5f9; }
+
+.zp-page .zp-btn-forward {
+  background: #166534;
+  border-color: #166534;
+  color: #fff;
+}
+
+.zp-page .zp-btn-forward:hover { background: #14532d; }
+
+.zp-page .zp-btn-back {
+  background: #fff;
+  border-color: #e2e8f0;
+  color: #64748b;
+}
+
+.zp-page .zp-op-label {
+  color: #065f46;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+/* ===== Empty states ===== */
+
+.zp-empty {
+  padding: 24px;
+  text-align: center;
+  color: #94a3b8;
+  font-style: italic;
+  font-size: 12px;
+}
+
+/* ===== Chart ===== */
+
+.zp-chart-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 6px;
+  margin-bottom: 10px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+#power-plants-chart { height: 460px; }
+
+/* ===== Empty / upload state ===== */
+
+.zp-empty-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 40px 24px;
+  max-width: 640px;
+  margin: 40px auto;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.zp-empty-msg {
+  font-size: 14px;
+  color: #475569;
+  margin-bottom: 14px;
+  text-align: center;
+  font-weight: 500;
+}
+
+.zp-retry-container { text-align: center; margin-bottom: 12px; }
+
+.zp-retry-btn {
+  background: #0066cc;
+  color: #fff;
+  border: 0;
+  border-radius: 5px;
+  padding: 8px 16px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.zp-upload-hint {
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 10px;
+  text-align: center;
+}
+
+.zp-upload-status { margin-top: 12px; text-align: center; font-size: 12px; }
+
+.zp-error-box { padding: 24px; color: #dc2626; font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .zp-sections-grid { grid-template-columns: 1fr; }
+}
+/* ===== Register Project button ===== */
+
+.zp-register-btn {
+  background: #166534;
+  color: #fff;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-right: 8px;
+}
+
+.zp-register-btn:hover { background: #14532d; }
+
+/* ===== Register modal ===== */
+
+.zp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  padding: 20px;
+}
+
+.zp-modal {
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+  width: 100%;
+  max-width: 560px;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.zp-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.zp-modal-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.zp-modal-close {
+  background: none;
+  border: none;
+  font-size: 22px;
+  color: #64748b;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.zp-modal-close:hover { color: #0f172a; }
+
+.zp-modal-body { padding: 16px 18px 18px; }
+
+.zp-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.zp-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.zp-form-grid input,
+.zp-form-grid select {
+  padding: 7px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #0f172a;
+  font-family: inherit;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.zp-form-grid input:focus,
+.zp-form-grid select:focus {
+  outline: none;
+  border-color: #166534;
+  box-shadow: 0 0 0 2px rgba(22, 101, 52, 0.15);
+}
+
+.zp-form-full { grid-column: 1 / -1; }
+
+.zp-form-hint {
+  font-size: 10px;
+  color: #94a3b8;
+  margin-top: 3px;
+  font-weight: 400;
+}
+
+.zp-form-error {
+  color: #dc2626;
+  font-size: 11px;
+  margin-top: 8px;
+  min-height: 14px;
+  font-weight: 500;
+}
+
+.zp-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.zp-modal-actions .zp-btn {
+  padding: 7px 14px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #334155;
+  cursor: pointer;
+}
+
+.zp-modal-actions .zp-btn:hover { background: #f1f5f9; }
+
+.zp-modal-actions .zp-btn-forward {
+  background: #166534;
+  border-color: #166534;
+  color: #fff;
+}
+
+.zp-modal-actions .zp-btn-forward:hover { background: #14532d; }
+
+@media (max-width: 520px) {
+  .zp-form-grid { grid-template-columns: 1fr; }
+}
