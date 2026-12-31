@@ -1,4 +1,3 @@
-
 window.ZambiaApp = window.ZambiaApp || {};
 window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
@@ -124,6 +123,9 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
   };
 
   var MANUAL_KEY = "zp_manual_projects_v1";
+
+  // Cached directory handle for the source data folder (Chrome/Edge).
+  var cachedDataDirHandle = null;
 
   /* =====================================================
      1. GENERAL HELPERS
@@ -367,6 +369,12 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     } catch (e) {
       console.warn("[power_plants] Could not save manual projects:", e);
     }
+  }
+
+  function clearManualProjects() {
+    try {
+      localStorage.removeItem(MANUAL_KEY);
+    } catch (e) {}
   }
 
   /* =====================================================
@@ -872,8 +880,13 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       "<div class='zp-section-header " + meta.hdrCls + "'>" +
         "<div class='zp-section-header-top'>" +
           "<span class='zp-section-title'>" + escapeHtml(meta.title) + "</span>" +
-          "<span class='zp-section-stats'>" + items.length + " projects · " +
-            total.toFixed(1) + " MW</span>" +
+          "<span style='display:flex;align-items:center;gap:8px;'>" +
+            "<span class='zp-section-stats'>" + items.length + " projects · " +
+              total.toFixed(1) + " MW</span>" +
+            "<button class='zp-section-download-btn' data-zp-download='" +
+              escapeHtml(stage) +
+              "' title='Download this section as Excel'>⬇ Excel</button>" +
+          "</span>" +
         "</div>" +
         "<div class='zp-section-sub'>" + escapeHtml(meta.subtitle) + "</div>" +
       "</div>" +
@@ -943,7 +956,15 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     return "<button id='register-project-btn' class='zp-register-btn'>+ Register Project</button>";
   }
 
-  // NEW: Build the undo button using the workflow activity log.
+  // Save current workflow state back to the source data files.
+  function buildSaveButton() {
+    return "<button id='zp-save-btn' class='zp-register-btn'" +
+      " title='Save the current project state back to the Excel files the dashboard reads from'>" +
+      "Save to Excel" +
+      "</button>";
+  }
+
+  // Build the undo button using the workflow activity log.
   function buildUndoButton(workflow) {
     var activity = workflow.getActivity();
 
@@ -999,6 +1020,184 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       "<div class='zp-kpi-sub'>" + detail + "</div>" +
       "<div class='zp-kpi-hint'>" + hint + "</div>" +
     "</div>";
+  }
+
+  /* =====================================================
+     6b. SAVE TO SOURCE EXCEL FILES
+  ===================================================== */
+
+  function setSaveStatus(message, isError) {
+    var el = document.getElementById("upload-status");
+    if (!el) return;
+
+    el.innerHTML =
+      "<span style='color:" + (isError ? "#dc2626" : "#047857") +
+      ";font-weight:600;'>" + escapeHtml(message) + "</span>";
+  }
+
+  function pipelineRow(p) {
+    return {
+      "Project Name": p["Plant Name"] || "",
+      "Developer": p["Owner"] || "",
+      "Type": p["Type"] || "",
+      "Capacity (MW)": Number(p["Capacity (MW)"]) || 0,
+      "District": p["District"] || "",
+      "Province": p["Province"] || "",
+      "Project Status": p["Status Note"] || ""
+    };
+  }
+
+  function registerRow(p, statusValue) {
+    return {
+      "Plant Name": p["Plant Name"] || "",
+      "Installed Capacity (MW)": Number(p["Capacity (MW)"]) || 0,
+      "Type": p["Type"] || "",
+      "Project Developer Name": p["Owner"] || "",
+      "Province": p["Province"] || "",
+      "District": p["District"] || "",
+      "Project Status": statusValue
+    };
+  }
+
+  function buildWorkbookFromRows(rows, sheetName) {
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(rows),
+      sheetName || "Projects"
+    );
+    return wb;
+  }
+
+  function workbookToBlob(wb) {
+    var data = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    return new Blob([data], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+  }
+
+  async function writeExcelToDir(dirHandle, filename, rows, sheetName) {
+    if (!XLSX) throw new Error("SheetJS is not loaded.");
+    var wb = buildWorkbookFromRows(rows, sheetName);
+    var blob = workbookToBlob(wb);
+
+    var fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+    var writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+  }
+
+  function triggerDownload(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  async function saveToSourceFiles() {
+    if (!window.XLSX) {
+      alert("Excel export requires SheetJS to be loaded.");
+      return;
+    }
+
+    var wf = getWorkflow();
+    var projects = wf.getProjects();
+
+    var byStage = {};
+    STAGES.forEach(function (s) { byStage[s] = []; });
+    projects.forEach(function (p) {
+      var s = p["Workflow Stage"];
+      if (byStage[s]) byStage[s].push(p);
+    });
+
+    var ucRows = byStage["Under Construction"].map(pipelineRow);
+    var fsRows = byStage["Feasibility Study"].map(pipelineRow);
+
+    var registerRows = []
+      .concat(byStage["Commissioned"].map(function (p) {
+        return registerRow(p, "Commissioned");
+      }))
+      .concat(byStage["Awaiting Commissioning"].map(function (p) {
+        return registerRow(p, "Awaiting Commissioning");
+      }));
+
+    // If the browser supports the File System Access API, prompt the user
+    // once to pick the data/ folder and then write all three files.
+    if (typeof window.showDirectoryPicker === "function") {
+      try {
+        if (!cachedDataDirHandle) {
+          cachedDataDirHandle = await window.showDirectoryPicker({
+            id: "zambia-power-data-folder",
+            mode: "readwrite"
+          });
+        }
+
+        await writeExcelToDir(
+          cachedDataDirHandle,
+          "pipeline_projects_underconstruction.xlsx",
+          ucRows,
+          "Under Construction"
+        );
+
+        await writeExcelToDir(
+          cachedDataDirHandle,
+          "pipeline_projects_fsbly.xlsx",
+          fsRows,
+          "Feasibility Study"
+        );
+
+        await writeExcelToDir(
+          cachedDataDirHandle,
+          "ministry_electricity_generation_register.xlsx",
+          registerRows,
+          "Register"
+        );
+
+        // Manual projects are now baked into the source files; clear the
+        // localStorage copy so they aren't duplicated on next reload.
+        clearManualProjects();
+
+        setSaveStatus(
+          "Saved: Under Construction, Feasibility Study and Generation Register Excel files updated.",
+          false
+        );
+
+        return;
+      } catch (err) {
+        if (err && (err.name === "AbortError" || err.name === "NotAllowedError")) {
+          setSaveStatus("Save cancelled.", true);
+          return;
+        }
+        console.warn(
+          "[power_plants] Directory save failed, falling back to downloads:",
+          err
+        );
+      }
+    }
+
+    // Fallback (Firefox/Safari): download the three files separately.
+    triggerDownload(
+      workbookToBlob(buildWorkbookFromRows(ucRows, "Under Construction")),
+      "pipeline_projects_underconstruction.xlsx"
+    );
+    triggerDownload(
+      workbookToBlob(buildWorkbookFromRows(fsRows, "Feasibility Study")),
+      "pipeline_projects_fsbly.xlsx"
+    );
+    triggerDownload(
+      workbookToBlob(buildWorkbookFromRows(registerRows, "Register")),
+      "ministry_electricity_generation_register.xlsx"
+    );
+
+    setSaveStatus(
+      "Downloaded three Excel files. Place them in the data/ folder to update the dashboard source.",
+      false
+    );
   }
 
   /* =====================================================
@@ -1454,7 +1653,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
     });
   }
 
-  // NEW: Wire the undo button to the workflow module.
+  // Wire the undo button to the workflow module.
   function wireUndoButton(container, state) {
     var btn = container.querySelector("#zp-undo-btn");
 
@@ -1473,6 +1672,80 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
       if (success) {
         rerender(container, state);
       }
+    });
+  }
+
+  // Wire the Save to Excel button.
+  function wireSaveButton(container) {
+    var btn = container.querySelector("#zp-save-btn");
+
+    if (!btn) return;
+
+    btn.addEventListener("click", function () {
+      saveToSourceFiles();
+    });
+  }
+
+  // Download a single section (stage) as an Excel workbook.
+  function downloadSection(stage) {
+    if (!window.XLSX) {
+      alert("Excel download requires SheetJS to be loaded.");
+      return;
+    }
+
+    var wf = getWorkflow();
+    var projects = wf.getProjects().filter(function (p) {
+      return p["Workflow Stage"] === stage;
+    });
+
+    var rows = projects.map(function (p) {
+      return {
+        "Project": p["Plant Name"] || "",
+        "Developer": p["Owner"] || "",
+        "Tech": p["Type"] || "",
+        "Capacity (MW)": Number(p["Capacity (MW)"]) || 0,
+        "District": p["District"] || "",
+        "Province": p["Province"] || "",
+        "Status": p["Status Note"] || "",
+        "Workflow Stage": p["Workflow Stage"] || ""
+      };
+    });
+
+    var wb = XLSX.utils.book_new();
+    var sheetName = stage.replace(/[\[\]:*?\/\\]/g, "").slice(0, 31) || "Section";
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(rows),
+      sheetName
+    );
+
+    var data = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    var blob = new Blob([data], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+
+    var dateStamp = new Date().toISOString().slice(0, 10);
+    var filename =
+      "Zambia_" +
+      stage.replace(/\s+/g, "_") +
+      "_" +
+      dateStamp +
+      ".xlsx";
+
+    triggerDownload(blob, filename);
+    setSaveStatus(
+      "Downloaded " + filename + " (" + rows.length + " projects).",
+      false
+    );
+  }
+
+  function wireSectionDownloadButtons(container) {
+    container.querySelectorAll("[data-zp-download]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        downloadSection(btn.getAttribute("data-zp-download"));
+      });
     });
   }
 
@@ -1710,6 +1983,7 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
           "<h3 class='zp-title'>" +
             (showingPipeline ? "Power Plant Pipeline" : "Power Plants by Province") +
           "</h3>" +
+          buildSaveButton() +
           buildUndoButton(wf) +
           buildRegisterButton() +
           buildOpenMapButton() +
@@ -1785,6 +2059,8 @@ window.ZambiaApp.Tabs = window.ZambiaApp.Tabs || {};
 
     wireStageButtons(container, state);
     wireUndoButton(container, state);
+    wireSaveButton(container);
+    wireSectionDownloadButtons(container);
     wireUpload(container, state);
     wireMapButton(container);
     wireRegisterButton(container, state);
